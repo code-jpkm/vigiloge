@@ -225,22 +225,31 @@ function parseWifi(f) {
 
 const REASONS = { 1: 'its clock is wrong', 2: 'too few cell towers', 3: 'too few Wi-Fi hotspots', 4: 'cell position asked more than 3 times', 5: 'same cells and Wi-Fi as before', 6: 'cell positions are switched off and there is no Wi-Fi', 7: 'it moved less than 50 m' };
 
-/** Decodes one frame. Returns { kind, type, reply, ... }; kind is login, position, status, lbs, heartbeat, time or other. */
+/**
+ * Decodes one frame. Returns { kind, type, reply, ... }; kind is login, position, status, lbs, heartbeat, time or other.
+ * reply is null, one Buffer, or a list of Buffers to send in that order.
+ *
+ * Answers copy the tracker's own length byte, as the 365gps.net server and Traccar do. The protocol sheet
+ * shows a fixed 01 (login) or 00 (positions), but a G50M-L (firmware ZX905EU_V2.4.12) does not accept
+ * "78 78 01 01 0D 0A": it sends its login again every 10 seconds and never anything else. A login is
+ * answered "78 78 <its length> 01 01 0D 0A" and is followed at once by the time (0x30), as Traccar does.
+ */
 export function decodeFrame(f) {
   const type = f[3];
+  const len = f[2];
   const c = f.subarray(4, f.length - 2);
   const base = { protocol: 'topin', type, reply: null };
   switch (type) {
     case 0x01: {
       if (c.length < 8) return { ...base, kind: 'other', note: 'short login' };
       const imei = c.subarray(0, 8).toString('hex').replace(/^0/, '');
-      return { ...base, kind: 'login', imei, version: c[8], reply: out(0x01, 0x01) };
+      return { ...base, kind: 'login', imei, version: c[8], reply: [out(len, 0x01, [0x01]), timeReply()] };
     }
     case 0x08:
       return { ...base, kind: 'heartbeat' };
     case 0x10:
     case 0x11: {
-      const reply = out(0x00, type, c.subarray(0, 6));
+      const reply = out(len, type, c.subarray(0, 6));
       const p = parseGps(c);
       if (!p) return { ...base, kind: 'other', reply, note: 'unreadable GPS' };
       return { ...base, kind: 'position', reply, offline: type === 0x11, ...p };
@@ -260,7 +269,7 @@ export function decodeFrame(f) {
     case 0x19:
     case 0x1a:
     case 0x1b:
-      return { ...base, kind: 'lbs', reply: out(0x00, type, c.subarray(0, 6)), offline: type === 0x17 || type === 0x19 || type === 0x1b, ...parseWifi(f) };
+      return { ...base, kind: 'lbs', reply: out(len, type, c.subarray(0, 6)), offline: type === 0x17 || type === 0x19 || type === 0x1b, ...parseWifi(f) };
     case 0x30:
       return { ...base, kind: 'time', reply: timeReply() };
     case 0x98:
@@ -303,7 +312,8 @@ export const buildRestart = () => out(0x02, 0x48, [0x01]);
 
 // ---- Builders the test tools use to imitate a tracker ----------------------------------------------------
 export function buildLogin(imei, version = 1) {
-  return out(0x0a, 0x01, [...Buffer.from(String(imei).padStart(16, '0'), 'hex'), version]);
+  // A real G50M-L puts 0D in the length byte (the protocol sheet's example has 0A).
+  return out(0x0d, 0x01, [...Buffer.from(String(imei).padStart(16, '0'), 'hex'), version]);
 }
 
 export function buildGps({ time = Date.now(), lat, lon, speed = 0, course = 0, valid = true, sats = 9, altitude, alarm } = {}, { offline = false } = {}) {

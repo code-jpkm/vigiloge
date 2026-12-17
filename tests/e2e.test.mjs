@@ -1017,18 +1017,18 @@ test('v5.6: a 365GPS magnetic tracker (G50M-L, Topin protocol) connects, is answ
   const s = await tracker();
   const next = async (what) => {
     await settle();
-    const r = s.replies.shift();
-    assert.ok(r, `no answer to ${what}`);
-    return r.toString('hex');
+    assert.ok(s.replies.length, `no answer to ${what}`);
+    return Buffer.concat(s.replies.splice(0)).toString('hex');
   };
   s.write(topin.buildLogin(IMEI5));
-  assert.equal(await next('login'), '787801010d0a', 'login accepted the way the tracker expects (78 78 01 01 0D 0A)');
+  assert.match(await next('login'), /^78780d01010d0a78780730[0-9a-f]{14}0d0a$/, 'login accepted the way a G50M-L takes it (78 78 0D 01 01 0D 0A), then the time');
   s.write(topin.buildTimeRequest());
   assert.match(await next('time request'), /^78780730[0-9a-f]{14}0d0a$/, 'time sent back');
   const at = Date.now() - 20000;
   const P = { lat: 23.5871, lon: 87.1854 };
-  s.write(topin.buildGps({ time: at, ...P, speed: 42, course: 120 }));
-  assert.equal(await next('GPS'), `78780010${topin.buildGps({ time: at, ...P }).subarray(4, 10).toString('hex')}0d0a`, 'GPS answered with its own time');
+  const g = topin.buildGps({ time: at, ...P, speed: 42, course: 120 });
+  s.write(g);
+  assert.equal(await next('GPS'), `7878${g.subarray(2, 10).toString('hex')}0d0a`, 'GPS answered with its length byte and its own time');
   const st = topin.buildStatus({ battery: 77, signal: 90 });
   s.write(st);
   assert.equal(await next('status'), st.toString('hex'), 'status answered with the same packet');

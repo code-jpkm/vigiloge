@@ -158,7 +158,9 @@ test('Topin (365GPS) packets from the protocol sheet decode, and get the answers
   const login = one('7878 0A 01 0123456789012345 01 0D0A');
   assert.equal(login.kind, 'login');
   assert.equal(login.imei, '123456789012345');
-  assert.equal(login.reply.toString('hex'), '787801010d0a');
+  const [ack, clock] = login.reply;
+  assert.equal(ack.toString('hex'), '78780a01010d0a', 'login accepted, with its own length byte');
+  assert.match(clock.toString('hex'), /^78780730[0-9a-f]{14}0d0a$/, 'and the time sent straight after');
 
   const gps = one('7878 12 10 0A03170F3217 9C 026B3F3E 0C22AD65 1F 3460 0D0A');
   assert.equal(gps.kind, 'position');
@@ -169,8 +171,8 @@ test('Topin (365GPS) packets from the protocol sheet decode, and get the answers
   assert.equal(gps.valid, true);
   assert.equal(gps.sats, 12);
   assert.equal(gps.time, Date.UTC(2010, 2, 23, 15, 50, 23));
-  assert.equal(gps.reply.toString('hex'), '787800100a03170f32170d0a', 'answer: protocol number plus the packet time');
-  assert.equal(one('7878 12 11 0A03170F3217 9C 026B3F3E 0C22AD65 1F 3460 0D0A').reply.toString('hex'), '787800110a03170f32170d0a', 'saved-offline GPS answered too');
+  assert.equal(gps.reply.toString('hex'), '787812100a03170f32170d0a', 'answer: its length byte, protocol number and packet time');
+  assert.equal(one('7878 12 11 0A03170F3217 9C 026B3F3E 0C22AD65 1F 3460 0D0A').reply.toString('hex'), '787812110a03170f32170d0a', 'saved-offline GPS answered too');
 
   const high = one('7878 15 10 120B05030D24 98 03807720 0BE2078F 00 3400 0064 10 0D0A');
   assert.equal(high.altitude, 100);
@@ -191,10 +193,10 @@ test('Topin (365GPS) packets from the protocol sheet decode, and get the answers
   assert.equal(wifi.wifi[0].mac, '14:75:90:5b:d3:0e');
   assert.deepEqual(wifi.cells[0], { mcc: 460, mnc: 0, lac: 10342, cell: 3873, signal: -50 });
   assert.equal(wifi.cells.length, 5);
-  assert.equal(wifi.reply.toString('hex'), '787800691604130318490d0a');
+  assert.equal(wifi.reply.toString('hex'), '787803691604130318490d0a');
   const lte = one('7878 03 18 160413031849 1475905BD30E25 001E10BBF7635D 14759006E62656 04 01CC00 000028660090DF425F 000028660090DF576C 000028660094875667 00002866009CA15667 00 0D0A');
   assert.deepEqual(lte.cells[0], { mcc: 460, mnc: 0, lac: 10342, cell: 9494338, signal: -95 });
-  assert.equal(lte.reply.toString('hex'), '787800181604130318490d0a');
+  assert.equal(lte.reply.toString('hex'), '787803181604130318490d0a');
   const offline = one('7878 00 17 170622123031 07 01cc00 11aeaad432 11aeaad432 11aeaad432 11aeaad432 11aeaad432 11aeaad432 11aeaad432 0d0a');
   assert.equal(offline.cells.length, 7);
   assert.equal(offline.reply.toString('hex'), '787800171706221230310d0a');
@@ -209,6 +211,21 @@ test('Topin (365GPS) packets from the protocol sheet decode, and get the answers
   assert.equal(one('7878 15 B3 3132333435363738393031323334353637383930 0D0A').iccid, '12345678901234567890');
   assert.equal(one('7878 01 99 0D0A').alarm, 'sos');
   assert.equal(one('7878 03 98 0050 0D0A').reply.toString('hex'), '7878039800500d0a');
+});
+
+test('Topin: a real 365GPS login is answered the way these trackers accept it', () => {
+  // Login as real trackers send it (length byte 0D; sample from Traccar's tests). Traccar answers
+  // 78780d01010d0a and then the time, and the tracker goes on to send its SIM number and status.
+  const login = one('78780d0103593390754169634d0d0a');
+  assert.equal(login.kind, 'login');
+  assert.equal(login.imei, '359339075416963');
+  assert.equal(login.reply.length, 2);
+  assert.equal(login.reply[0].toString('hex'), '78780d01010d0a');
+  const t = login.reply[1];
+  assert.equal(t.subarray(0, 4).toString('hex'), '78780730');
+  const sent = Date.UTC(t.readUInt16BE(4), t[6] - 1, t[7], t[8], t[9], t[10]);
+  assert.ok(Math.abs(sent - Date.now()) < 5000, 'the time is now, in UTC');
+  assert.equal(topin.sniff(H('78780d0108612456789456120c0d0a')), 'topin', 'a G50M-L login is told apart from GT06');
 });
 
 test('Topin frames are cut right when joined, split in pieces, or with 0D 0A inside the data', () => {

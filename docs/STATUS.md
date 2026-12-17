@@ -1,11 +1,19 @@
 # Vigilode: what is built, and what is not
 
-Version 5.6.0 (17 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
+Version 5.6.1 (17 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
 The item-by-item table is in **docs/BLUEPRINT-STATUS.md**: 174 built, 17 ready (the software is built and
 tested with made-up data, and works once your account or device for that service is connected), 0 part-built,
 0 not built, and 7 that need hardware the software cannot replace (Bluetooth tether, unmanned weighbridge,
 3D scanner or LiDAR, material taggant, drones). No software can make theft impossible; this one makes it hard
 to hide.
+
+## Fixed in version 5.6.1: 365GPS trackers stuck at login
+- The first real G50M-L (firmware ZX905EU_V2.4.12) connected to the live server but sent only its login, every
+  10 seconds, and nothing else: it did not accept the protocol sheet's answer `78 78 01 01 0D 0A`.
+- Answers now copy the tracker's own length byte, as the 365gps.net server and Traccar do: a login gets
+  `78 78 <its length> 01 01 0D 0A` (for a G50M-L `78780d01010d0a`) followed at once by the time (0x30); GPS
+  and cell/Wi-Fi reports get their length byte, protocol number and packet time back.
+- Test tools send logins with length 0D like the real tracker. One new check uses a real-world login.
 
 ## Added in version 5.6: 365GPS (Topin) trackers
 - **`server/gateway/topin.js`**: the Topin protocol of the 365GPS trackers (G50M-L magnetic tracker, A50), from

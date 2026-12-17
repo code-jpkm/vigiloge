@@ -127,7 +127,7 @@ function onSocket(socket) {
         if (m.kind === 'login') await learn(m.imei);
         const extra = [m.note, m.offline ? 'saved while offline' : '', m.kind === 'position' && !m.valid ? 'no GPS fix' : '', m.alarms?.length ? `alarm: ${m.alarms.join(', ')}` : '', m.battery != null ? `battery ${m.battery}%` : '', m.kind === 'lbs' ? `${m.cells.length} cell towers, ${m.wifi.length} Wi-Fi` : ''].filter(Boolean).join(' · ');
         record(f, `${m.kind} type 0x${m.type.toString(16)}${extra ? ` - ${extra}` : ''}`, m.kind === 'login' || m.kind === 'other' || m.kind === 'info');
-        if (m.reply) send(m.reply, 'reply');
+        for (const r of [].concat(m.reply || [])) send(r, r[3] === 0x30 && m.type !== 0x30 ? 'time' : 'reply');
         if (!s.key) continue; // nothing is trusted before the tracker has said who it is
         const said = { key: s.key, protocol: 'topin', remote };
         if (m.kind === 'login') await ingest({ ...said, kind: 'login' });
