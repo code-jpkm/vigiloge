@@ -1,0 +1,48 @@
+{
+  "name": "vigilode",
+  "version": "5.6.0",
+  "private": true,
+  "type": "module",
+  "description": "Vigilode - truck material theft prevention (trip watch from weighbridge to weighbridge)",
+  "scripts": {
+    "dev": "node server.js",
+    "build": "node scripts/check-js-only.mjs && next build",
+    "start": "NODE_ENV=production node server.js",
+    "demo": "node scripts/demo.mjs",
+    "seed": "node scripts/seed.mjs",
+    "test": "node --test",
+    "check:js-only": "node scripts/check-js-only.mjs",
+    "sim:gt06": "node scripts/gt06-sim.mjs",
+    "sim:topin": "node scripts/gt06-sim.mjs --protocol topin",
+    "postinstall": "node scripts/copy-ocr-assets.mjs"
+  },
+  "engines": {
+    "node": ">=20.12"
+  },
+  "dependencies": {
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
+    "@fontsource/instrument-serif": "^5.3.1",
+    "@fontsource/poppins": "^5.3.1",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@vladmandic/face-api": "^1.7.15",
+    "bson": "^7.3.4",
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0",
+    "jsqr": "^1.4.0",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^1.89.0",
+    "maplibre-gl": "^5.24.1",
+    "mingo": "^7.2.8",
+    "mongoose": "^9.13.2",
+    "next": "^16.5.1",
+    "nodemailer": "^7.0.13",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tesseract.js": "^7.0.0",
+    "web-push": "^3.6.7"
+  }
+}

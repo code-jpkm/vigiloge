@@ -1,0 +1,10 @@
+node_modules/
+.next/
+.env
+.env.local
+*.log
+# plate-reader files, copied from node_modules by "npm install"
+public/ocr/
+# face-match models, copied from node_modules by "npm install"
+public/face/
+.DS_Store
