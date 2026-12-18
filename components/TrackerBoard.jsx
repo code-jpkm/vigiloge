@@ -3,6 +3,7 @@
 // "Ready" to issue it there, to "Coming back" when it leaves the unloading yard, to "Charging", "Repair" or
 // "Lost". Trackers on a trip move by themselves when the trip starts and ends, so they cannot be dragged.
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { DndContext, DragOverlay, PointerSensor, TouchSensor, KeyboardSensor, pointerWithin, rectIntersection, useDraggable, useDroppable, useSensor, useSensors } from '@dnd-kit/core';
 import { BatteryLow, GripVertical, MapPin, Satellite } from 'lucide-react';
 import { api } from './api';
@@ -28,7 +29,7 @@ function Tracker({ d, siteName, can, overlay }) {
     <div ref={setNodeRef} className={`tcard${isDragging ? ' ghosted' : ''}${overlay ? ' overlay' : ''}`} data-tracker={d.code}>
       <div className="row gap-s" style={{ flexWrap: 'nowrap' }}>
         {drag ? <span className="kgrip" {...attributes} {...listeners} aria-label={`Drag ${d.code}`} data-testid={`tdrag-${d.code}`}><GripVertical size={15} /></span> : <Satellite size={15} className="muted" />}
-        <b className="num">{d.code}</b>
+        <Link href={`/admin/trackers/${d._id}`} className="tlink" data-testid={`topen-${d.code}`}><b className="num">{d.code}</b></Link>
         <span className="grow" />
         {d.battery != null ? <small className={`num ${d.battery < 25 ? 'red' : ''}`}>{d.battery < 25 ? <BatteryLow size={13} style={{ verticalAlign: -2 }} /> : null}{d.battery}%</small> : null}
       </div>

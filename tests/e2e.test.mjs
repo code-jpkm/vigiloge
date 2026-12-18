@@ -112,6 +112,8 @@ test('sign-in, masters, users and trackers', async () => {
   const away = new Date(Date.now() + 330 * 60000 + 12 * 3600000);
   const hm = (d) => `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
   ok(await owner.put('/api/admin/settings', { nightStopLimitMin: 60, nightFrom: hm(away), nightTo: hm(new Date(+away + 60000)) }), 'night kept out of the way so the tests pass at any hour');
+  // Photos are optional out of the box; these tests check the compulsory-photo rules, so they are switched on here.
+  ok(await owner.put('/api/admin/settings', { photosOptional: false }), 'compulsory photos for these tests');
   ctx.material = ok(await owner.post('/api/admin/materials', { name: 'Coal', tolerancePct: 0.5 }), 'material').item;
   ctx.transporter = ok(await owner.post('/api/admin/transporters', { name: 'Sample Roadlines', phone: '9830012345' }), 'transporter').item;
   ctx.siteA = ok(await owner.post('/api/admin/sites', { name: 'Siding A', kind: 'LOADING', ...A, radiusM: 300 }), 'site A').item;
@@ -1043,6 +1045,74 @@ test('v5.6: a 365GPS magnetic tracker (G50M-L, Topin protocol) connects, is answ
   assert.equal(d.battery, 77);
   const pk = ok(await owner.get(`/api/admin/packets?key=${IMEI5}`), 'packets');
   assert.ok(pk.live.some((p) => /^login type 0x1\b/.test(p.note)) && pk.live.some((p) => /^position type 0x10\b/.test(p.note)), 'raw packets readable on the Check screen');
+  s.destroy();
+});
+
+test('v5.7: a tracker page (map, trips, history), a new SIM number, remove and add back, and optional photos', async () => {
+  const IMEI7 = luhnImei('86124567894577');
+  const made = ok(await owner.post('/api/admin/devices', { imei: IMEI7, model: 'G50M-L', simNumber: '9000000001' }), 'tracker').item;
+  const twice = await owner.post('/api/admin/devices', { imei: IMEI7 });
+  assert.equal(twice.status, 409, 'the same IMEI twice is refused');
+  assert.match(twice.body.error, new RegExp(made.code));
+  const s = await tracker();
+  s.write(topin.buildLogin(IMEI7));
+  await settle();
+  const t0 = Date.now() - 10 * 60000;
+  s.write(topin.buildGps({ time: t0, lat: A.lat, lon: A.lon, speed: 30, course: 90 }));
+  await settle();
+  s.write(topin.buildGps({ time: t0 + 60000, lat: A.lat, lon: A.lon + 0.004, speed: 32, course: 90 }));
+  await settle();
+  const h = ok(await owner.get(`/api/admin/devices/${made._id}/history?hours=24`), 'tracker page');
+  assert.equal(h.device.code, made.code);
+  assert.ok(h.track.length >= 2, 'its track is there');
+  assert.ok(h.km > 0.2 && h.km < 1, `distance worked out (${h.km} km)`);
+  assert.equal(h.device.connected, true, 'connected now');
+  assert.ok(h.gateway.port, 'the address for the text commands');
+  assert.deepEqual(h.trips, [], 'no trips yet');
+  assert.equal((await control.get(`/api/admin/devices/${made._id}/history`)).status, 200, 'the control room can see it');
+
+  const ed = ok(await owner.put(`/api/admin/devices/${made._id}`, { simNumber: '9000000002' }), 'new SIM number').item;
+  assert.equal(ed.simNumber, '9000000002');
+
+  ok(await owner.del(`/api/admin/devices/${made._id}`, { reason: 'test' }), 'remove');
+  let list = ok(await owner.get('/api/admin/devices'), 'trackers');
+  assert.ok(!list.items.some((x) => x._id === made._id), 'off the list');
+  assert.equal((await owner.del(`/api/admin/devices/${made._id}`)).status, 404, 'removed once only');
+  s.write(topin.buildGps({ time: Date.now() - 5000, lat: A.lat, lon: A.lon + 0.005, speed: 0, course: 0 }));
+  await settle();
+  list = ok(await owner.get('/api/admin/devices'), 'trackers');
+  assert.ok(list.unknown.some((u) => u.key === IMEI7), 'when it reports it is a new tracker heard');
+  const back = ok(await owner.post('/api/admin/devices', { imei: IMEI7, model: 'G50M-L' }), 'add it back');
+  assert.equal(back.back, true);
+  assert.equal(back.item.code, made.code, 'the same code');
+  assert.equal(back.item.simNumber, '9000000002', 'its SIM number kept');
+  list = ok(await owner.get('/api/admin/devices'), 'trackers');
+  assert.ok(list.items.some((x) => x.code === made.code) && !list.unknown.some((u) => u.key === IMEI7), 'on the list again, off the heard list');
+  const h2 = ok(await owner.get(`/api/admin/devices/${made._id}/history`), 'tracker page again');
+  assert.deepEqual(h2.custody.slice(0, 2).map((c) => c.action), ['ADDED_BACK', 'REMOVED']);
+  assert.ok(h2.track.length >= 2, 'the old track is kept');
+
+  // Photos: compulsory here (the tests switched them on), optional out of the box.
+  const ore = ok(await owner.post('/api/admin/materials', { name: 'Iron ore', tolerancePct: 0.5, photoSlots: ['TOP'] }), 'iron ore').item;
+  ok(await owner.put('/api/admin/settings', { walkaround: 'required' }), 'every 360° photo asked for');
+  const body = { plate: 'WB11S3448', plateMethod: 'TYPED', code: made.code, fromSiteId: ctx.siteA._id, toSiteId: ctx.siteB._id, materialId: ore._id, tareKg: 9500, grossKg: 34500, driverName: 'Test Driver', driverPhone: '9876500077', consentMethod: 'READ_OUT' };
+  const typed = await owner.post('/api/trips', body);
+  assert.equal(typed.status, 400, `a typed plate needs its photo when photos are compulsory: ${JSON.stringify(typed.body)}`);
+  const noPhotos = await owner.post('/api/trips', { ...body, plateMethod: 'SCAN' });
+  assert.equal(noPhotos.status, 422, 'and the load photos too');
+  assert.equal(noPhotos.body.code, 'PHOTOS');
+  ok(await owner.put('/api/admin/settings', { photosOptional: true }), 'photos optional');
+  assert.equal(ok(await owner.get('/api/auth/me'), 'me').config.photosOptional, true, 'the screens are told');
+  const trip = ok(await owner.post('/api/trips', body), 'a trip with no photos at all').trip;
+  const seen = ok(await owner.get(`/api/trips/${trip._id}`), 'trip sheet').trip;
+  assert.ok(seen.checks.some((c) => /typed by hand at loading \(no photo of the plate\)/.test(c.text)), 'the typed plate is noted');
+  assert.ok(seen.checks.some((c) => /^Photos not taken at loading: .*Top of the load.*360° 1 front/.test(c.text)), 'the skipped photos are listed on the trip');
+  const h3 = ok(await owner.get(`/api/admin/devices/${made._id}/history`), 'tracker page with a trip');
+  assert.equal(h3.trip?.tripNo, trip.tripNo, 'its current trip');
+  assert.equal(h3.trips[0].tripNo, trip.tripNo, 'and in its trip list');
+  assert.equal((await owner.del(`/api/admin/devices/${made._id}`)).status, 409, 'a tracker on a trip cannot be removed');
+  ok(await owner.post(`/api/trips/${trip._id}/cancel`, { reason: 'test trip only' }), 'cancel');
+  ok(await owner.put('/api/admin/settings', { walkaround: 'high-risk', photosOptional: false }), 'rules back');
   s.destroy();
 });
 

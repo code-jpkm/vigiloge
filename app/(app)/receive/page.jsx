@@ -26,7 +26,7 @@ function Inspection({ trip, onSaved }) {
   const [run, busy, error] = useAction();
   const set = (p) => setF((x) => ({ ...x, ...p }));
   const minLen = trip.flagged ? 20 : 3;
-  const needPhoto = trip.flagged && me.config.requireInspectionPhoto;
+  const needPhoto = trip.flagged && me.config.requireInspectionPhoto && !me.config.photosOptional;
   const ready = f.remarks.trim().length >= minLen && (!trip.flagged || f.verdict) && (!needPhoto || f.photoIds.length > 0);
   // Flags that came up after the inspection was saved (a shortage found at the tare weighing, a seal mismatch).
   const fresh = i.done ? (trip.flags || []).filter((x) => !x.void && +new Date(x.raisedAt || 0) > +new Date(i.at)) : [];
@@ -289,7 +289,7 @@ export default function Unloading() {
     await api(`/api/trips/${trip._id}/complete`, { method: 'POST', body: { tracker, selfieId } });
     back();
   });
-  const complete = () => (me.config.requireSelfie && !trip.sim ? setSelfie(true) : finish());
+  const complete = () => (me.config.requireSelfie && !me.config.photosOptional && !trip.sim ? setSelfie(true) : finish());
   const savePhotos = (photos) => run(async () => setTrip((await api(`/api/trips/${trip._id}/photos`, { method: 'POST', body: { photos } })).trip));
 
   if (mode === 'list') {

@@ -183,7 +183,7 @@ export default function Loading() {
       setStartError((m) => ({ ...m, [trip._id]: e.message }));
     }
   };
-  const start = (trip) => (cfg.requireSelfie && !trip.sim ? setSelfieFor(trip) : reallyStart(trip));
+  const start = (trip) => (cfg.requireSelfie && !cfg.photosOptional && !trip.sim ? setSelfieFor(trip) : reallyStart(trip));
   const drop = async (trip) => {
     const reason = await ask({ title: `${trip.plate} is not going after all`, label: 'Why is this truck not going?', min: 5, okText: 'Cancel this truck', danger: true });
     if (!reason) return;
@@ -261,8 +261,26 @@ export default function Loading() {
   if (highRisk) { need.add('TOP'); if (w.sealNo.trim()) need.add('SEAL'); }
   // The 360° walk-around: eight photos from the same eight places all round the truck, repeated at unloading.
   if (cfg.walkaround === 'required' || (cfg.walkaround === 'high-risk' && highRisk)) ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8'].forEach((s) => need.add(s));
-  const slots = ['FRONT', 'BACK', 'LEFT', 'RIGHT', 'TOP', 'MARK', 'MOUNT', 'SEAL', 'SLIP', 'DRIVER', ...(cfg.walkaround !== 'off' ? ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8'] : [])].map((s) => [s, need.has(s)]);
-  const missing = t?.simulated ? [] : [...need].filter((s) => !w.photos.some((p) => p.slot === s));
+  // With "Photos are optional" (Rules), every photo can still be taken but none stops the truck.
+  const photosOptional = !!cfg.photosOptional;
+  const slots = ['FRONT', 'BACK', 'LEFT', 'RIGHT', 'TOP', 'MARK', 'MOUNT', 'SEAL', 'SLIP', 'DRIVER', ...(cfg.walkaround !== 'off' ? ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8'] : [])].map((s) => [s, need.has(s) && !photosOptional]);
+  const missing = t?.simulated || photosOptional ? [] : [...need].filter((s) => !w.photos.some((p) => p.slot === s));
+  // Why a Next button is greyed out, in plain words under it.
+  const destWhy = [!w.fromSiteId && 'the loading place', !(w.toSiteId || w.to) && 'where the truck is going'].filter(Boolean);
+  const loadWhy = [
+    !w.materialId && 'the material (tap one at the top)',
+    !(Number(w.tareKg) >= 500) && 'the empty weight (tare), at least 500 kg',
+    Number(w.tareKg) >= 500 && !(net > 0) && 'a loaded weight (gross) more than the empty weight',
+    cfg.requireDocs && !w.challanNo.trim() && 'the challan number',
+    w.ewayNo.trim() && !/^\d{12}$/.test(w.ewayNo.replace(/\s/g, '')) && 'an e-way bill number of 12 digits (or leave it empty)',
+  ].filter(Boolean);
+  const driverWhy = [
+    !/^[6-9]\d{9}$/.test(phoneDigits) && "the driver's 10-digit mobile number",
+    w.driverName.trim().length < 2 && "the driver's name",
+    d?.blacklisted && 'a driver who is not blacklisted',
+    needConsent && !w.consentMethod && !t?.simulated && 'how the driver agreed to tracking (consent, below)',
+  ].filter(Boolean);
+  const Needed = ({ why }) => (why.length ? <p className="small needed" data-testid="still-needed">Still needed: {why.join(', ')}.</p> : null);
   const routes = (base.routes || []).filter((r) => r.fromSiteId === w.fromSiteId && r.toSiteId === w.toSiteId);
   const over = v?.capacityKg && Number(w.grossKg) > v.capacityKg;
   return (
@@ -341,6 +359,7 @@ export default function Loading() {
               </select>
             </Field>
           ) : null}
+          <Needed why={destWhy} />
           <button className="btn big" disabled={!destOk} onClick={() => set({ step: 4 })} data-testid="dest-next">Next</button>
           {picker ? <DestinationPicker from={from} onClose={() => setPicker(false)} onPick={(p) => { set({ to: p, toSiteId: '', routeId: '' }); setPicker(false); }} /> : null}
         </div>
@@ -376,6 +395,7 @@ export default function Loading() {
             <Field label="Transit pass number"><input type="text" value={w.transitPassNo} onChange={(e) => set({ transitPassNo: e.target.value })} /></Field>
             <Field label="Transit pass valid till"><input type="datetime-local" value={w.transitValidTill} onChange={(e) => set({ transitValidTill: e.target.value })} /></Field>
           </div>
+          <Needed why={loadWhy} />
           <div className="row"><button className="btn ghost" onClick={() => set({ step: 3 })}>Back</button><button className="btn big grow" style={{ width: 'auto' }} disabled={!loadOk} onClick={() => set({ step: 5 })} data-testid="load-next">Next</button></div>
         </div>
       )}
@@ -416,6 +436,7 @@ export default function Loading() {
             <div className="row"><NfcSeal label={w.nfcSeal ? `NFC seal ${w.nfcSeal} read · read again` : 'Tap the NFC seal (if fitted)'} onRead={(serial) => set({ nfcSeal: serial })} />{w.nfcSeal ? <button type="button" className="btn ghost sm" onClick={() => set({ nfcSeal: '' })}>Remove</button> : null}</div>
             <label className="check" style={{ alignSelf: 'end' }}><input type="checkbox" checked={w.tarpaulin} onChange={(e) => set({ tarpaulin: e.target.checked })} /> Tarpaulin tied over the load</label>
           </div>
+          <Needed why={driverWhy} />
           <div className="row"><button className="btn ghost" onClick={() => set({ step: 4 })}>Back</button><button className="btn big grow" style={{ width: 'auto' }} disabled={!driverOk} onClick={() => set({ step: 6 })} data-testid="driver-next">Next</button></div>
         </div>
       )}
@@ -423,7 +444,7 @@ export default function Loading() {
       {w.step === 6 && (
         <div className="col">
           <h2>6. Photos, then save</h2>
-          <p className="small muted">Each photo is taken here, now, and is stamped with the time and place. The unloading side sees them beside its own photos of the same angle.{need.size ? '' : ' None is compulsory for this truck, but the top photo is the one that shows a lowered load.'}</p>
+          <p className="small muted">Each photo is taken here, now, and is stamped with the time and place. The unloading side sees them beside its own photos of the same angle.{photosOptional ? ' Photos are optional: take the ones you can. The top photo is the one that shows a lowered load.' : need.size ? '' : ' None is compulsory for this truck, but the top photo is the one that shows a lowered load.'}</p>
           <PhotoSlots slots={slots} value={w.photos} onChange={(photos) => set({ photos })} kind="LOAD" />
           <div className="card">
             <dl className="kv">

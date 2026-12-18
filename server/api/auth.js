@@ -107,7 +107,7 @@ router.get('/me', need(), h(async (req, res) => {
       requireSelfie: S.requireSelfie, cameraOnly: S.cameraOnly, secondApprover: S.secondApprover, controlRoomPhone: S.controlRoomPhone, duressPhrase: ['OWNER', 'ADMIN', 'MANAGER', 'CONTROL'].includes(req.user.role) ? S.duressPhrase : '',
       plateServer: !!env('PLATE_RECOGNIZER_TOKEN'), tileUrl: env('MAP_TILE_URL', 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'),
       satelliteUrl: env('SATELLITE_TILE_URL', ''), terrainUrl: env('TERRAIN_TILE_URL', 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'),
-      requireInspectionPhoto: S.requireInspectionPhoto, alwaysInspect: S.alwaysInspect,
+      requireInspectionPhoto: S.requireInspectionPhoto, alwaysInspect: S.alwaysInspect, photosOptional: S.photosOptional,
       twilio: twilioReady(), ai: aiReady(), adapters: adapterStatus(), walkaround: S.walkaround, sosNumber: S.sosNumber || '', language: req.user.prefs?.lang || 'en', theme: req.user.prefs?.theme || '',
     },
   });

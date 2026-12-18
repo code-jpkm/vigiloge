@@ -1403,3 +1403,28 @@ html.glass .pc-track { background: rgba(255, 255, 255, 0.1); }
 html.in-app .frame .rail, html.in-app .frame .topbar, html.in-app .install-bar { display: none !important; }
 html.in-app .frame .shell, html.in-app .frame.open .shell { padding: 12px 12px 32px !important; }
 html.in-app .toasts { bottom: 16px; }
+
+/* Under a greyed-out Next button: what is still missing, in plain words. */
+.needed { color: #a86a00; font-weight: 600; margin: 0; line-height: 1.45; }
+html.glass .needed { color: #ffcf7a; }
+
+/* A tracker's own page: the text commands and the places where it stood. */
+.cmd-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: rgba(0, 0, 0, 0.03); border: 1px solid var(--line); }
+.cmd-row .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cmd-row code { font-size: 0.95rem; font-weight: 750; word-break: break-all; letter-spacing: 0.01em; }
+html.glass .cmd-row { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.08); }
+.stood { display: inline-block; margin: 3px 8px 3px 0; padding: 2px 9px; border-radius: 999px; background: rgba(217, 99, 12, 0.12); color: #b4510a; font-weight: 650; }
+html.glass .stood { background: rgba(217, 99, 12, 0.2); color: #ffb27a; }
+.t tr.flag td { background: var(--red-soft); }
+html.glass .t tr.flag td { background: rgba(238, 63, 88, 0.08); }
+.tcard .tlink { color: inherit; text-decoration: none; border-bottom: 1px dashed currentColor; }
+.tcard .tlink:hover { color: var(--primary); }
+.cmd-row > .row { flex-shrink: 0; }
+.cmd-row .btn { white-space: nowrap; }
+.map-head { flex-wrap: wrap; }
+.map-head .seg { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+.map-head .seg button { white-space: nowrap; flex: 0 0 auto; }
+@media (max-width: 640px) {
+  .map-head .seg { order: 3; width: 100%; }
+  .map-head .seg button { padding: 8px 12px; min-height: 38px; }
+}

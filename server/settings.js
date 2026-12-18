@@ -47,6 +47,7 @@ export const RULES = {
   freshFixSec: [600, 60, 3600, 'Tracker must have reported within this many seconds to start a trip', 'Tracker'],
 
   samePlaceM: [500, 50, 5000, 'At Start, the tracker and the loading staff phone must be within this many metres of each other', 'Place lock'],
+  photosOptional: [true, null, null, 'Photos are optional: a missing photo never stops a trip (number plate, load, 360°, inspection, selfies). Switch off to make the compulsory-photo rules below apply', 'Place lock', true],
   requireLoadPhotos: [false, null, null, 'All five load photos (front, back, both sides, top) are compulsory at loading', 'Place lock'],
   requireDocs: [false, null, null, 'The challan number is compulsory at loading', 'Place lock'],
   requireConsent: [true, null, null, 'Before a driver’s first trip, his consent to tracking and recorded calls is taken and stored', 'Place lock'],

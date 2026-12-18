@@ -1,11 +1,18 @@
 # Vigilode: what is built, and what is not
 
-Version 5.6.1 (17 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
+Version 5.7.0 (18 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
 The item-by-item table is in **docs/BLUEPRINT-STATUS.md**: 174 built, 17 ready (the software is built and
 tested with made-up data, and works once your account or device for that service is connected), 0 part-built,
 0 not built, and 7 that need hardware the software cannot replace (Bluetooth tether, unmanned weighbridge,
 3D scanner or LiDAR, material taggant, drones). No software can make theft impossible; this one makes it hard
 to hide.
+
+## Added in version 5.7: a page for each tracker, optional photos
+- `/admin/trackers/[id]` shows battery, last signal, distance and moving time for the chosen hours (2 h to 30 days). It draws the track on the map, with the places it stood 10 min or more, and the current trip's places. It also lists the last 25 trips (with the hidden tracker and practice trips marked), the hand-over log and its raw messages. It has Edit (SIM number, model, notes, tracker ID) and Remove. 365GPS trackers also get text commands with copy and `sms:` links.
+- API: `GET /api/admin/devices/:id/history?hours=` (owner, admin, manager, control, auditor) and `DELETE /api/admin/devices/:id`. A removed tracker keeps its history and cannot be removed while on a trip. `POST /api/admin/devices` refuses an IMEI that is already added (409) and brings a removed one back with its code. Hand-over log entries `REMOVED` and `ADDED_BACK` are new.
+- Rule `photosOptional` (default on, owner only). No photo blocks loading, start, receiving, inspection or completion: plate photo for a typed plate, material photos, high-risk top/seal photos, 360°, load/mount/driver photos, inspection photo and selfies. The plate can be typed straight away. The trip gets a check: "Photos not taken at loading: …" and "(no photo of the plate)". The tests switch it off to keep checking the strict rules.
+- Loading screen: "Still needed: …" above each greyed-out Next (loading place, destination, material, tare of at least 500 kg, gross above tare, challan if required, a 12-digit e-way bill, driver mobile and name, consent).
+- One new end-to-end check (69 in all).
 
 ## Fixed in version 5.6.1: 365GPS trackers stuck at login
 - The first real G50M-L (firmware ZX905EU_V2.4.12) connected to the live server but sent only its login, every

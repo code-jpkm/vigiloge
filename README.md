@@ -9,6 +9,14 @@ truck be closed at the destination until someone has inspected it and written wh
 It is one program: the screens (Next.js, JavaScript and JSX only), the API, the tracker gateway and the
 watch rules all run from `server.js`, on one MongoDB database.
 
+## What is new in version 5.7
+
+- **Each tracker has its own page.** On the Trackers screen, tap a tracker's code (or "Map & history"). It shows where the tracker is now and where it went over the last 2 hours to 30 days, with the places where it stood 10 minutes or more. It also lists the trips it rode on, every hand-over, and its last raw messages.
+- **Edit and remove.** The SIM number, model and notes can be changed on that page. "Remove" takes a tracker off the list but keeps its trips and track. If it reports again it shows under "New trackers heard", and "Add it" brings it back with the same code and history.
+- **Text commands from the page.** For 365GPS trackers (G50M-L and others) the page lists INFO#, RESET#, SENDS,0#, TIMER and SERVER. On a phone, "Text it" opens Messages with the tracker's number and the command filled in.
+- **Photos are optional.** A new rule under Rules → Place lock, on by default: a missing photo never stops a trip. This covers the number plate, the load, the 360° walk-around, inspection photos and selfies. The photos the rules would have asked for are listed on the trip, and the switch can be turned off again.
+- **Greyed-out buttons say why.** On the Loading screen, each step shows what is still needed above a greyed-out Next.
+
 ## What is new in version 5.6
 **365GPS trackers connect directly** (the G50M-L magnetic tracker, the A50 and others from topin.hk). Their
 Topin protocol has no checksum, so the gateway tells it apart from GT06 by the first packet, cuts its
@@ -301,7 +309,7 @@ transcript come back onto the alert. Calls to drivers must follow the telecom ru
 
 ## What has been tested, and what has not
 
-Tested here (`npm test`, 67 checks, plus the screens driven in Chrome):
+Tested here (`npm test`, 69 checks, plus the screens driven in Chrome):
 
 - GT06, JT/T 808 and H02 decoding against real packet samples from the Traccar project's test suite.
 - Topin (365GPS) decoding against every example in the vendor's protocol sheet, frames cut at every

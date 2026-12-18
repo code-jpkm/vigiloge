@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import mongoose from 'mongoose';
-import { User, Transporter, Vehicle, Driver, Material, Site, Zone, Route, Device, Trip, AuditLog, PacketLog, Outbox, ROLES, ACTIVE_TRIP, nextSeq, isId } from '../models.js';
+import { User, Transporter, Vehicle, Driver, Material, Site, Zone, Route, Device, Trip, Position, AuditLog, PacketLog, Outbox, ROLES, ACTIVE_TRIP, nextSeq, isId } from '../models.js';
 import { h, bad, need, hashPassword } from '../auth.js';
 import { audit, verifyChain } from '../audit.js';
 import { getSettings, updateSettings, RULES } from '../settings.js';
@@ -12,8 +12,8 @@ import { polygonCircle } from '../../lib/geo.js';
 import { cleanPlate, isValidPlate } from '../../lib/plates.js';
 import { lineLengthM, simplify, distM } from '../../lib/geo.js';
 import { invalidatePlaces } from '../engine/rules.js';
-import { unknownTrackers, recentPackets, forgetCache } from '../engine/ingest.js';
-import { gatewayStatus } from '../gateway/index.js';
+import { unknownTrackers, recentPackets, forgetCache, forgetUnknown } from '../engine/ingest.js';
+import { gatewayStatus, trackerConnected } from '../gateway/index.js';
 import { SCENARIOS, simList, startSim, stopSim } from '../engine/simulator.js';
 import { callStatus } from '../voice.js';
 import { channelStatus, e164, sendWhatsApp, sendSms } from '../notify.js';
@@ -367,11 +367,34 @@ router.post('/devices', ADMIN, h(async (req, res) => {
   const b = req.body || {};
   const simulated = bool(b.simulated);
   let imei = String(b.imei || '').replace(/\D/g, '');
+  const altId = String(b.altId || '').replace(/\D/g, '') || undefined;
   if (simulated) imei = imei || `99${String(Date.now()).slice(-9)}${crypto.randomInt(1000, 9999)}`;
-  else if (imei ? !imeiOk(imei) : String(b.altId || '').replace(/\D/g, '').length < 4) throw bad('Enter the 15-digit IMEI printed on the tracker. One of the digits looks wrong.');
+  else if (imei ? !imeiOk(imei) : (altId || '').length < 4) throw bad('Enter the 15-digit IMEI printed on the tracker. One of the digits looks wrong.');
+  // The same tracker again: a second copy is refused; one removed earlier comes back with its code and history.
+  if (!simulated) {
+    const old = await Device.findOne(imei ? { imei } : { altId });
+    if (old?.active) throw bad(`This tracker is already added, as ${old.code}.`, 409);
+    if (old) {
+      old.active = true;
+      old.status = 'FREE';
+      old.statusAt = new Date();
+      old.currentTripId = undefined;
+      old.shadow = false;
+      if (String(b.simNumber || '').trim()) old.simNumber = str(b.simNumber, 'SIM number', { max: 20 });
+      if (String(b.model || '').trim()) old.model = str(b.model, 'Model', { max: 40 });
+      if (String(b.notes || '').trim()) old.notes = str(b.notes, 'Notes', { max: 300 });
+      await old.save();
+      await custodyAdd(Device, old._id, { action: 'ADDED_BACK', byName: req.user.name, note: '' });
+      forgetCache();
+      forgetUnknown(imei || altId);
+      audit(req, 'UPDATE', 'Device', old._id, `Tracker added back: ${old.code} (${imei ? `IMEI ${imei}` : `ID ${altId}`})`);
+      return res.json({ item: await Device.findById(old._id).lean(), back: true });
+    }
+  }
   const code = `VG-${String(await nextSeq('device')).padStart(4, '0')}`;
-  const doc = await Device.create({ custody: [{ at: new Date(), action: 'REGISTERED', byName: req.user.name, note: '' }], code, imei: imei || undefined, simulated, model: str(b.model || 'A50L', 'Model', { max: 40 }), simNumber: str(b.simNumber, 'SIM number', { max: 20 }), altId: String(b.altId || '').replace(/\D/g, '') || undefined, notes: str(b.notes, 'Notes', { max: 300 }) });
+  const doc = await Device.create({ custody: [{ at: new Date(), action: 'REGISTERED', byName: req.user.name, note: '' }], code, imei: imei || undefined, simulated, model: str(b.model || 'A50L', 'Model', { max: 40 }), simNumber: str(b.simNumber, 'SIM number', { max: 20 }), altId, notes: str(b.notes, 'Notes', { max: 300 }) });
   forgetCache();
+  if (!simulated) forgetUnknown(imei || altId);
   audit(req, 'CREATE', 'Device', doc._id, `Tracker added: ${code} (${imei ? `IMEI ${imei}` : `ID ${doc.altId}`})`);
   res.json({ item: doc });
 }));
@@ -405,6 +428,64 @@ router.put('/devices/:id', ADMIN, h(async (req, res) => {
   forgetCache();
   audit(req, 'UPDATE', 'Device', doc._id, `Tracker changed: ${doc.code} (${doc.status})`);
   res.json({ item: doc });
+}));
+
+// Remove a tracker. Its trips, track and hand-over log stay; adding the same IMEI again brings it back as the same code.
+router.delete('/devices/:id', ADMIN, h(async (req, res) => {
+  if (!isId(req.params.id)) throw bad('Not found.', 404);
+  const doc = await Device.findById(req.params.id);
+  if (!doc || !doc.active) throw bad('Not found.', 404);
+  if (doc.currentTripId && (await Trip.exists({ _id: doc.currentTripId, status: { $in: ACTIVE_TRIP } }))) throw bad('This tracker is on a trip. End or cancel the trip first, then remove it.', 409);
+  doc.active = false;
+  doc.statusAt = new Date();
+  doc.currentTripId = undefined;
+  await doc.save();
+  await custodyAdd(Device, doc._id, { action: 'REMOVED', byName: req.user.name, note: str(req.body?.reason, 'Reason', { max: 200 }) });
+  forgetCache();
+  audit(req, 'REMOVE', 'Device', doc._id, `Tracker removed: ${doc.code} (${doc.imei ? `IMEI ${doc.imei}` : `ID ${doc.altId}`})`);
+  res.json({ ok: true });
+}));
+
+// One tracker's page: where it is, where it went in the chosen hours, the trips it rode on, and its hand-overs.
+router.get('/devices/:id/history', VIEW, h(async (req, res) => {
+  if (!isId(req.params.id)) throw bad('Not found.', 404);
+  const d = await Device.findById(req.params.id).lean();
+  if (!d) throw bad('Not found.', 404);
+  const hours = Math.min(24 * 31, Math.max(1, Math.round(Number(req.query.hours) || 24)));
+  const since = new Date(Date.now() - hours * 3600e3);
+  const [trips, pos, current, site] = await Promise.all([
+    Trip.find({ $or: [{ deviceId: d._id }, { deviceId2: d._id }] }).sort({ createdAt: -1 }).limit(25)
+      .select('tripNo plate status fromName toName materialName createdAt startedAt completedAt flagged flagLevel weights unload deviceId sim sample').lean(),
+    Position.find({ deviceId: d._id, t: { $gte: since } }).sort({ t: 1 }).select('lat lon t speed').limit(30000).lean(),
+    d.currentTripId ? Trip.findOne({ _id: d.currentTripId, status: { $in: ACTIVE_TRIP } }).select('tripNo plate status fromName toName from to').lean() : null,
+    d.siteId ? Site.findById(d.siteId).select('name').lean() : null,
+  ]);
+  // Distance and moving time over the period, leaving out GPS jumps.
+  let km = 0;
+  let movingMin = 0;
+  for (let i = 1; i < pos.length; i++) {
+    const a = pos[i - 1];
+    const z = pos[i];
+    const m = distM(a, z);
+    const min = (z.t - a.t) / 60000;
+    if (min > 0 && min < 30 && m < 20000 && m / 1000 / (min / 60) < 160) km += m / 1000;
+    if ((z.speed || 0) > 3 && min > 0 && min < 10) movingMin += min;
+  }
+  const every = Math.max(1, Math.ceil(pos.length / 2500));
+  const track = pos.filter((_, i) => i % every === 0 || i === pos.length - 1).map((p) => [p.lat, p.lon, +p.t, Math.round(p.speed || 0)]);
+  const g = gatewayStatus();
+  res.json({
+    device: { ...d, siteName: site?.name || '', connected: trackerConnected(d.imei, d.altId) },
+    trip: current, hours, track, points: pos.length, km: +km.toFixed(1), movingMin: Math.round(movingMin),
+    trips: trips.map((t) => ({
+      _id: t._id, tripNo: t.tripNo, plate: t.plate, status: t.status, fromName: t.fromName, toName: t.toName, materialName: t.materialName,
+      createdAt: t.createdAt, startedAt: t.startedAt, completedAt: t.completedAt, flagged: !!t.flagged, flagLevel: t.flagLevel || '',
+      netKg: t.weights?.netKg ?? null, shortKg: t.unload?.shortKg ?? null, shortPct: t.unload?.shortPct ?? null,
+      hidden: String(t.deviceId) !== String(d._id), practice: !!(t.sim || t.sample),
+    })),
+    custody: [...(d.custody || [])].reverse().slice(0, 60),
+    gateway: { host: env('PUBLIC_HOST', req.hostname), port: Number(env('PUBLIC_TRACKER_PORT', '')) || g.port || null },
+  });
 }));
 
 router.get('/devices/labels', VIEW, h(async (req, res) => {

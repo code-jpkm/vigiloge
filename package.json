@@ -1,6 +1,6 @@
 {
   "name": "vigilode",
-  "version": "5.6.1",
+  "version": "5.7.0",
   "private": true,
   "type": "module",
   "description": "Vigilode - truck material theft prevention (trip watch from weighbridge to weighbridge)",

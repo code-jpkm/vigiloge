@@ -1,12 +1,13 @@
 'use client';
 // Trackers: add each GPS unit, print its QR label, see battery and last signal, and check its connection.
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { api, useMe } from '@/components/api';
 import TrackerBoard from '@/components/TrackerBoard';
 import { Kanban, List } from 'lucide-react';
 import { Chip, Field, Modal, ErrorText, useAction, useTicker } from '@/components/ui';
 import { ago, dayTime, CUSTODY } from '@/lib/format';
-import { confirmAsk } from '@/components/Toaster';
+import { confirmAsk, toast } from '@/components/Toaster';
 
 const STATUS = { FREE: ['Ready', 'green'], ON_TRIP: ['On a trip', 'blue'], RETURNING: ['Coming back', 'amber'], CHARGING: ['Charging', ''], FAULTY: ['Faulty', 'red'], LOST: ['Lost', 'red'] };
 
@@ -169,7 +170,7 @@ export default function Trackers() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const save = () => run(async () => { await api('/api/admin/devices', { method: 'POST', body: form }); setForm(null); await load(); });
+  const save = () => run(async () => { const r = await api('/api/admin/devices', { method: 'POST', body: form }); setForm(null); toast(r.back ? `${r.item.code} is back, with its history` : `${r.item.code} added`); await load(); });
   const setStatus = (d, status) => run(async () => { await api(`/api/admin/devices/${d._id}`, { method: 'PUT', body: { status } }); await load(); });
   const toggleCapture = (d) => run(async () => { await api(`/api/admin/devices/${d._id}`, { method: 'PUT', body: { capture: !d.capture } }); await load(); });
   const toggleRelay = (d) => run(async () => {
@@ -233,7 +234,7 @@ export default function Trackers() {
               <span className="small muted">{u.protocol} · {u.count} messages · last {ago(u.lastAt)}{u.lastPos ? ' · has GPS position' : ' · no GPS position yet'}</span>
               <span className="grow" />
               <button className="btn ghost sm" onClick={() => setPackets({ unknownKey: u.key })}>See packets</button>
-              {canEdit ? <button className="btn sm" onClick={() => setForm({ imei: u.key.length === 15 ? u.key : '', altId: u.key.length === 15 ? '' : u.key, simNumber: '', model: 'A50L', notes: '', simulated: false })}>Add it</button> : null}
+              {canEdit ? <button className="btn sm" onClick={() => setForm({ imei: u.key.length === 15 ? u.key : '', altId: u.key.length === 15 ? '' : u.key, simNumber: '', model: u.protocol === 'topin' ? 'G50M-L' : 'A50L', notes: '', simulated: false })}>Add it</button> : null}
             </div>
           ))}
         </div>
@@ -253,7 +254,7 @@ export default function Trackers() {
               const stale = d.lastSeenAt && Date.now() - +new Date(d.lastSeenAt) > 15 * 60000;
               return (
                 <tr key={d._id}>
-                  <td className="num"><b>{d.code}</b>{d.simulated ? <> <Chip>practice</Chip></> : null}{d.shadow ? <> <Chip kind="ink">hidden</Chip></> : null}</td>
+                  <td className="num"><Link href={`/admin/trackers/${d._id}`}><b>{d.code}</b></Link>{d.simulated ? <> <Chip>practice</Chip></> : null}{d.shadow ? <> <Chip kind="ink">hidden</Chip></> : null}</td>
                   <td className="num small">{d.imei}{d.altId ? <><br />ID {d.altId}</> : null}</td>
                   <td><Chip kind={color}>{label}</Chip></td>
                   <td className="num" style={{ color: d.battery != null && d.battery <= 20 ? 'var(--red)' : undefined }}>{d.battery != null ? `${d.battery}%` : '—'}{d.charging ? ' ⚡' : ''}</td>
@@ -262,6 +263,7 @@ export default function Trackers() {
                   <td className="small num">{d.trip ? `${d.trip.plate} · ${d.trip.tripNo}` : ''}</td>
                   <td className="small">{sites.find((x) => x._id === d.siteId)?.name || ''}{d.statusAt && d.status === 'RETURNING' ? <span className="muted"> · {ago(d.statusAt)}</span> : null}</td>
                   <td className="nowrap right">
+                    <Link className="btn sm" href={`/admin/trackers/${d._id}`}>Map &amp; history</Link>{' '}
                     <button className="btn ghost sm" onClick={() => setCustody(d)}>Custody</button>{' '}
                     <button className="btn ghost sm" onClick={() => setPackets({ device: d })}>Check</button>{' '}
                     <button className="btn ghost sm" onClick={() => print([d._id])}>QR</button>{' '}

@@ -148,6 +148,8 @@ export default function PlateScanner({ onResult, onCancel, title = 'Scan the num
 
   const typed = cleanPlate(text);
   const finish = (plate, method) => onResult({ plate, method, photoId: shot.current.photoId, rawText: shot.current.raw });
+  // Photos optional (Rules): the number may be typed without a photo of the plate.
+  const typeOk = !!me?.config?.photosOptional;
 
   return (
     <div className="col">
@@ -159,6 +161,7 @@ export default function PlateScanner({ onResult, onCancel, title = 'Scan the num
           <div className="banner blue">Stand in front of the truck, 2 to 3 metres away, and fit the number plate inside the yellow frame. The number is read by itself.</div>
           <button className="btn amber big" onClick={openCamera}>Open camera</button>
           <button className="btn ghost" onClick={() => input.current.click()}>Take a photo instead</button>
+          {typeOk ? <button className="btn ghost" onClick={() => { setText(''); setStage('edit'); }} data-testid="plate-type">Type the number</button> : null}
         </>
       )}
 
@@ -200,15 +203,15 @@ export default function PlateScanner({ onResult, onCancel, title = 'Scan the num
           </div>
           <ErrorText>{error}</ErrorText>
           <button className="btn amber big" onClick={openCamera}>Scan again</button>
-          {fails >= 2 && shot.current.photoId ? (
-            <button className="btn ghost" onClick={() => { setText(''); setStage('edit'); }}>Type the number (the photo is kept)</button>
+          {(fails >= 2 && shot.current.photoId) || typeOk ? (
+            <button className="btn ghost" onClick={() => { setText(''); setStage('edit'); }}>{shot.current.photoId ? 'Type the number (the photo is kept)' : 'Type the number'}</button>
           ) : null}
         </div>
       )}
 
       {stage === 'edit' && (
         <div className="col">
-          <Field label="Vehicle number" hint="The photo stays with the trip and the control room sees that the number was typed or corrected.">
+          <Field label="Vehicle number" hint={shot.current.photoId ? 'The photo stays with the trip and the control room sees that the number was typed or corrected.' : 'The control room sees that the number was typed.'}>
             <input type="text" className="num" value={text} onChange={(e) => setText(e.target.value.toUpperCase())} autoCapitalize="characters" autoComplete="off" placeholder="WB23C4567" data-testid="plate-typed" />
           </Field>
           {typed && !isValidPlate(typed) ? <p className="small err">Not a valid Indian vehicle number yet.</p> : null}

@@ -237,7 +237,8 @@ router.post('/', need('LOADER', 'SUPERVISOR', 'ADMIN'), h(async (req, res) => {
   const plate = cleanPlate(b.plate);
   if (!isValidPlate(plate)) throw bad('That is not a valid vehicle number. Scan the number plate again.');
   const plateMethod = ['SCAN', 'SCAN_CORRECTED', 'TYPED'].includes(b.plateMethod) ? b.plateMethod : 'TYPED';
-  if (plateMethod !== 'SCAN' && !isId(String(b.platePhotoId || ''))) throw bad('Take a photo of the number plate. It is kept with the trip when the number was typed or corrected.');
+  const platePhoto = isId(String(b.platePhotoId || ''));
+  if (plateMethod !== 'SCAN' && !platePhoto && !S.photosOptional) throw bad('Take a photo of the number plate. It is kept with the trip when the number was typed or corrected.');
 
   const from = isId(String(b.fromSiteId || '')) ? await Site.findOne({ _id: b.fromSiteId, active: true }).lean() : null;
   if (!from || from.kind === 'UNLOADING') throw bad('Choose the loading place.');
@@ -320,7 +321,7 @@ router.post('/', need('LOADER', 'SUPERVISOR', 'ADMIN'), h(async (req, res) => {
   if (risk.level === 'HIGH' && !dev.simulated) { needSlots.add('TOP'); if (b.sealNo) needSlots.add('SEAL'); }
   if (!dev.simulated && (S.walkaround === 'required' || (S.walkaround === 'high-risk' && risk.level === 'HIGH'))) ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8'].forEach((x) => needSlots.add(x));
   const missing = [...needSlots].filter((s) => !has(s));
-  if (missing.length && !dev.simulated) throw bad(`Photo needed: ${missing.map((s) => LOAD_SLOTS[s] || s).join(', ')}.${risk.level === 'HIGH' ? ' This is a high-risk trip.' : ''}`, 422, { code: 'PHOTOS', missing });
+  if (missing.length && !dev.simulated && !S.photosOptional) throw bad(`Photo needed: ${missing.map((s) => LOAD_SLOTS[s] || s).join(', ')}.${risk.level === 'HIGH' ? ' This is a high-risk trip.' : ''}`, 422, { code: 'PHOTOS', missing });
   // A share of trips is sent, unannounced, to a check weighbridge on the way.
   let surprise;
   const weigh = zones.filter((z) => z.kind === 'WEIGH' && nearLine(z, 5000));
@@ -337,7 +338,9 @@ router.post('/', need('LOADER', 'SUPERVISOR', 'ADMIN'), h(async (req, res) => {
   if (vehicle?.tareKg && Math.abs(tareKg - vehicle.tareKg) / vehicle.tareKg * 100 > S.tareMismatchPct) {
     checks.push({ level: 'WARN', text: `Empty weight ${kg(tareKg)} differs from this truck's usual ${kg(vehicle.tareKg)}.` });
   }
-  if (plateMethod !== 'SCAN') checks.push({ level: 'WARN', text: `Number plate was ${plateMethod === 'TYPED' ? 'typed by hand' : 'corrected after scanning'} at loading (photo kept).` });
+  if (plateMethod !== 'SCAN') checks.push({ level: 'WARN', text: `Number plate was ${plateMethod === 'TYPED' ? 'typed by hand' : 'corrected after scanning'} at loading (${platePhoto ? 'photo kept' : 'no photo of the plate'}).` });
+  // Photos optional: the trip goes, and the photos that the rules would have asked for are listed on it.
+  if (missing.length && !dev.simulated) checks.push({ level: 'WARN', text: `Photos not taken at loading: ${missing.map((s) => LOAD_SLOTS[s] || s).join(', ')}.${risk.level === 'HIGH' ? ' This is a high-risk trip.' : ''}` });
   if (deviceMethod !== 'SCAN') checks.push({ level: 'WARN', text: 'Tracker code was typed by hand at loading, not scanned.' });
 
   // Take the tracker first, in one step, so two people cannot link the same one.
@@ -415,7 +418,7 @@ router.post('/:id/start', need('LOADER', 'SUPERVISOR', 'ADMIN'), h(async (req, r
       }
       if (dev?.battery != null && dev.battery < S.minStartBatteryPct) throw bad(`Tracker battery is ${dev.battery}%. Use a charged tracker.`, 422, { code: 'TRACKER' });
     }
-    if (S.requireSelfie && !t.sim) {
+    if (S.requireSelfie && !S.photosOptional && !t.sim) {
       if (!isId(String(req.body?.selfieId || ''))) throw bad('Take a photo of yourself before starting the journey.', 422, { code: 'SELFIE' });
       t.selfies = { ...(t.selfies?.toObject?.() || t.selfies || {}), start: req.body.selfieId };
     }
@@ -495,7 +498,7 @@ router.post('/:id/receive', need('RECEIVER', 'SUPERVISOR', 'ADMIN'), h(async (re
   const plate = cleanPlate(b.plate);
   const plateMethod = ['SCAN', 'SCAN_CORRECTED', 'TYPED'].includes(b.plateMethod) ? b.plateMethod : 'TYPED';
   if (!isValidPlate(plate)) throw bad('Scan the number plate of the truck.');
-  if (plateMethod !== 'SCAN' && !isId(String(b.platePhotoId || ''))) throw bad('Take a photo of the number plate. It is kept with the trip when the number was typed or corrected.');
+  if (plateMethod !== 'SCAN' && !isId(String(b.platePhotoId || '')) && !S.photosOptional) throw bad('Take a photo of the number plate. It is kept with the trip when the number was typed or corrected.');
   const { dev, method: deviceMethod } = await trackerFromScan(b);
   let mismatch = null;
   const trip = await withTrip(needId(req.params.id, 'Trip'), async (t) => {
@@ -557,7 +560,7 @@ router.post('/:id/inspection', need('RECEIVER', 'SUPERVISOR', 'ADMIN'), h(async 
     if (!siteAllowed(req.user, t.toSiteId)) throw bad('This truck is not booked for your site.', 403);
     const remarks = str(b.remarks, 'Inspection remarks', { min: t.flagged ? 20 : 3, max: 2000 });
     const photoIds = (Array.isArray(b.photoIds) ? b.photoIds : []).filter((x) => isId(String(x))).slice(0, 12);
-    if (t.flagged && S.requireInspectionPhoto && !photoIds.length) throw bad('Take at least one photo of the load for a flagged truck.');
+    if (t.flagged && S.requireInspectionPhoto && !S.photosOptional && !photoIds.length) throw bad('Take at least one photo of the load for a flagged truck.');
     const verdict = ['CLEAR', 'SUSPECT', 'THEFT'].includes(b.verdict) ? b.verdict : null;
     if (t.flagged && !verdict) throw bad('Choose what you found: nothing wrong, something suspicious, or theft confirmed.');
     t.inspection = {
@@ -635,7 +638,7 @@ router.post('/:id/complete', need('RECEIVER', 'SUPERVISOR', 'ADMIN'), h(async (r
     if (!siteAllowed(req.user, t.toSiteId)) throw bad('This truck is not booked for your site.', 403);
     const why = blockers(t, S);
     if (why.length) throw bad(why[0], 409, { blockers: why });
-    if (S.requireSelfie && !t.sim) {
+    if (S.requireSelfie && !S.photosOptional && !t.sim) {
       if (!isId(String(req.body?.selfieId || ''))) throw bad('Take a photo of yourself before completing the trip.', 422, { code: 'SELFIE' });
       t.selfies = { ...(t.selfies?.toObject?.() || t.selfies || {}), end: req.body.selfieId };
     }

@@ -16,6 +16,7 @@ export function unknownTrackers() {
   return [...unknown.values()].sort((a, b) => b.lastAt - a.lastAt).slice(0, 50);
 }
 export const forgetCache = () => cache.clear();
+export const forgetUnknown = (key) => unknown.delete(digits(key));
 
 export async function findDevice(rawKey) {
   const key = digits(rawKey);
