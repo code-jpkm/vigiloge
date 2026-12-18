@@ -9,6 +9,12 @@ truck be closed at the destination until someone has inspected it and written wh
 It is one program: the screens (Next.js, JavaScript and JSX only), the API, the tracker gateway and the
 watch rules all run from `server.js`, on one MongoDB database.
 
+## What is new in version 5.8
+
+- **Load anywhere, go anywhere, like a taxi app.** Step 3 of Loading now has a **From** card and a **To** card. Tap either one to type a place (results appear as you type: saved places first, then mines, yards, plants, towns and landmarks), use **Use where I am**, or tap the map to drop the pin. A dropped pin names itself from the map ("Near …"), and the name can be changed.
+- A new loading place is saved with the trip, so it shows up next time. A pin within 250 m of a saved loading place counts as that place. The person loading is posted there, so they can start the truck. Saved destinations are one-tap chips under the cards, and a small map shows both ends with the distance by road.
+- New rule under Rules → Place lock: **"Loading may start at any place"** (on by default). Switch it off to allow only the loading places on the Places screen. Place search uses free OpenStreetMap data (Photon, with OpenStreetMap's own search as a fallback). No key is needed.
+
 ## What is new in version 5.7
 
 - **Each tracker has its own page.** On the Trackers screen, tap a tracker's code (or "Map & history"). It shows where the tracker is now and where it went over the last 2 hours to 30 days, with the places where it stood 10 minutes or more. It also lists the trips it rode on, every hand-over, and its last raw messages.
@@ -309,7 +315,7 @@ transcript come back onto the alert. Calls to drivers must follow the telecom ru
 
 ## What has been tested, and what has not
 
-Tested here (`npm test`, 69 checks, plus the screens driven in Chrome):
+Tested here (`npm test`, 70 checks, plus the screens driven in Chrome):
 
 - GT06, JT/T 808 and H02 decoding against real packet samples from the Traccar project's test suite.
 - Topin (365GPS) decoding against every example in the vendor's protocol sheet, frames cut at every

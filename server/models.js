@@ -158,6 +158,8 @@ export const Site = make('Site', {
   address: String,
   active: { type: Boolean, default: true },
   sample: Boolean, // made by "npm run seed" to show the app; "npm run seed -- --remove" takes it away
+  addedFrom: String, // 'trip' when someone loaded a truck at a new place picked on the map
+  addedByName: String,
 });
 
 export const Zone = make('Zone', {

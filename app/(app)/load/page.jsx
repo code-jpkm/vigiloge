@@ -4,8 +4,9 @@
 // After Start there is nothing more this screen can do: a mistake is corrected only by approval.
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Printer } from 'lucide-react';
+import { ChevronRight, Printer } from 'lucide-react';
 import MapView from '@/components/MapView';
+import PlacePicker from '@/components/PlacePicker';
 import PlateScanner from '@/components/PlateScanner';
 import QrScanner from '@/components/QrScanner';
 import PhotoSlots, { SLOT_NAME } from '@/components/PhotoSlots';
@@ -24,7 +25,7 @@ import { BriefingPlayer } from '@/components/Briefing';
 import DriverReach from '@/components/DriverReach';
 
 const BLANK = {
-  step: 1, plate: null, vehicle: null, tracker: null, tracker2: null, fromSiteId: '', toSiteId: '', to: null, routeId: '', materialId: '', tareKg: '', grossKg: '', slipNo: '', moisturePct: '',
+  step: 1, plate: null, vehicle: null, tracker: null, tracker2: null, fromSiteId: '', from: null, toSiteId: '', to: null, routeId: '', materialId: '', tareKg: '', grossKg: '', slipNo: '', moisturePct: '',
   challanNo: '', transitPassNo: '', transitValidTill: '', ewayNo: '', ewayValidTill: '', driverName: '', driverPhone: '', driverLanguage: 'hi', driver: null, consentMethod: '', briefed: false,
   transporterId: '', sealNo: '', tarpaulin: true, photos: [],
 };
@@ -36,52 +37,6 @@ const TERMS = {
   bn: 'এই ট্রিপের জন্য গাড়িতে জিপিএস ট্র্যাকার লাগানো হয়েছে এবং আপনার যাত্রা মানচিত্রে দেখা হয়। গাড়ি থামলে কন্ট্রোল রুম আপনাকে ফোন করবে এবং সেই কল রেকর্ড করা হবে। আপনি কি রাজি?',
 };
 
-function DestinationPicker({ from, onPick, onClose }) {
-  const [q, setQ] = useState('');
-  const [hits, setHits] = useState([]);
-  const [pin, setPin] = useState(null);
-  const [name, setName] = useState('');
-  const [note, setNote] = useState('');
-  const search = async () => {
-    setNote('Searching…');
-    try {
-      const r = await api(`/api/geocode?q=${encodeURIComponent(q)}`);
-      setHits(r.items);
-      setNote(r.items.length ? '' : 'Nothing found. Try the town name, or tap the map.');
-    } catch (e) {
-      setNote(e.message);
-    }
-  };
-  return (
-    <Modal title="Pick the destination on the map" onClose={onClose} wide>
-      <div className="col">
-        <div className="row">
-          <input type="search" className="grow" style={{ width: 'auto' }} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()} placeholder="Search a place: plant, town, landmark" />
-          <button className="btn" onClick={search} disabled={q.trim().length < 3}>Search</button>
-        </div>
-        {note ? <p className="small muted">{note}</p> : null}
-        {hits.length ? (
-          <div className="col gap-s">
-            {hits.map((h, i) => <button key={i} className="btn ghost" style={{ justifyContent: 'flex-start', textAlign: 'left' }} onClick={() => { setPin({ lat: h.lat, lon: h.lon }); setName(h.name.split(',').slice(0, 2).join(',')); setHits([]); }}>{h.name}</button>)}
-          </div>
-        ) : null}
-        <div style={{ height: 340 }}>
-          <MapView
-            center={from ? [from.lat, from.lon] : undefined}
-            onClick={(lat, lon) => setPin({ lat, lon })}
-            markers={[...(from ? [{ id: 'from', lat: from.lat, lon: from.lon, color: '#1d5fa6', label: 'Loading place', showLabel: true }] : []), ...(pin ? [{ id: 'pin', lat: pin.lat, lon: pin.lon, color: '#c4311d', size: 30, label: 'Destination', showLabel: true }] : [])]}
-            circles={pin ? [{ lat: pin.lat, lon: pin.lon, radius: 300, color: '#c4311d' }] : []}
-            fitKey={pin ? `${pin.lat},${pin.lon}` : 'start'}
-          />
-        </div>
-        <p className="small muted">Tap the exact unloading gate on the map. {pin && from ? `About ${fmtDist(distM(pin, from) * 1.3)} by road.` : ''}</p>
-        <Field label="Name of this destination"><input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="For example: ABC Steel, Gate 2" /></Field>
-        <button className="btn big" disabled={!pin || name.trim().length < 2} onClick={() => onPick({ ...pin, name: name.trim(), radiusM: 300 })}>Use this destination</button>
-      </div>
-    </Modal>
-  );
-}
-
 export default function Loading() {
   const me = useMe();
   const cfg = me.config;
@@ -90,7 +45,7 @@ export default function Loading() {
   const [recent, setRecent] = useState([]);
   const [w, setW] = useState(null); // the wizard, or null when on the list
   const [saved, setSaved] = useState(null); // an entry left half-way on this phone
-  const [picker, setPicker] = useState(false);
+  const [picker, setPicker] = useState(''); // '', 'from' or 'to'
   const [hidden, setHidden] = useState(false);
   const [selfieFor, setSelfieFor] = useState(null);
   const [fixing, setFixing] = useState(null);
@@ -120,7 +75,10 @@ export default function Loading() {
 
   const loadingSites = useMemo(() => (base?.sites || []).filter((s) => s.kind !== 'UNLOADING' && (!base.mySites.length || base.mySites.includes(s._id) || ['OWNER', 'ADMIN'].includes(me.user.role))), [base, me]);
   const destSites = useMemo(() => (base?.sites || []).filter((s) => s.kind !== 'LOADING' && s._id !== w?.fromSiteId), [base, w?.fromSiteId]);
-  const from = (base?.sites || []).find((s) => s._id === w?.fromSiteId);
+  // The loading place and the destination: a saved place, or one found by search or pinned on the map.
+  const from = (base?.sites || []).find((s) => s._id === w?.fromSiteId) || w?.from || null;
+  const toPlace = (base?.sites || []).find((s) => s._id === w?.toSiteId) || w?.to || null;
+  const fromSaved = useMemo(() => (cfg.allowCustomStart ? (base?.sites || []).filter((s) => s.kind !== 'UNLOADING') : loadingSites), [base, cfg.allowCustomStart, loadingSites]);
   const material = (base?.materials || []).find((m) => m._id === w?.materialId);
   const net = Number(w?.grossKg) - Number(w?.tareKg);
 
@@ -162,7 +120,7 @@ export default function Loading() {
     const body = {
       plate: w.plate.plate, plateMethod: w.plate.method, platePhotoId: w.plate.photoId, plateRawText: w.plate.rawText, ...w.tracker.scan,
       qr2: w.tracker2?.scan?.qr, code2: w.tracker2?.scan?.code,
-      fromSiteId: w.fromSiteId, toSiteId: w.toSiteId || undefined, to: w.toSiteId ? undefined : w.to, routeId: w.routeId || undefined, materialId: w.materialId,
+      fromSiteId: w.fromSiteId || undefined, from: w.fromSiteId ? undefined : w.from || undefined, toSiteId: w.toSiteId || undefined, to: w.toSiteId ? undefined : w.to, routeId: w.routeId || undefined, materialId: w.materialId,
       tareKg: w.tareKg, grossKg: w.grossKg, slipNo: w.slipNo, bridge: w.bridge, bridgeOperator: w.bridgeOperator, nfcSeal: w.nfcSeal, moisturePct: w.moisturePct, challanNo: w.challanNo, transitPassNo: w.transitPassNo, transitValidTill: w.transitValidTill || undefined, ewayNo: w.ewayNo, ewayValidTill: w.ewayValidTill || undefined,
       driverName: w.driverName, driverPhone: w.driverPhone, driverLanguage: w.driverLanguage, consentMethod: w.consentMethod || undefined, briefed: w.briefed, transporterId: w.transporterId || undefined,
       sealNo: w.sealNo, tarpaulin: w.tarpaulin, photos: w.photos,
@@ -170,6 +128,7 @@ export default function Loading() {
     await api('/api/trips', { method: 'POST', body });
     leave();
     await load();
+    if (w.from) api('/api/trips/base').then(setBase).catch(() => {}); // a new loading place is now a saved one
   });
 
   const reallyStart = async (trip, selfieId) => {
@@ -211,7 +170,7 @@ export default function Loading() {
             <button className="btn ghost sm" onClick={forget}>Discard</button>
           </div>
         ) : null}
-        {!loadingSites.length ? <div className="banner amber">No loading place is set up for you yet. Ask the admin to add one on the Places screen.</div> : null}
+        {!loadingSites.length && !cfg.allowCustomStart ? <div className="banner amber">No loading place is set up for you yet. Ask the admin to add one on the Places screen.</div> : null}
         <h3>Ready to leave ({drafts.length})</h3>
         {!drafts.length ? <p className="muted small">No truck is waiting. Tap “New truck” when the next one is being loaded.</p> : null}
         {drafts.map((t) => (
@@ -248,7 +207,7 @@ export default function Loading() {
   const v = w.vehicle;
   const t = w.tracker;
   const d = w.driver;
-  const destOk = !!(w.fromSiteId && (w.toSiteId || w.to));
+  const destOk = !!((w.fromSiteId || w.from) && (w.toSiteId || w.to));
   const loadOk = w.materialId && Number(w.tareKg) >= 500 && net > 0 && (!cfg.requireDocs || w.challanNo.trim()) && (!w.ewayNo.trim() || /^\d{12}$/.test(w.ewayNo.replace(/\s/g, '')));
   // Asked on practice trips too, so staff learn the step; it is compulsory only on real ones.
   const needConsent = cfg.requireConsent && d && !d.consent;
@@ -266,7 +225,7 @@ export default function Loading() {
   const slots = ['FRONT', 'BACK', 'LEFT', 'RIGHT', 'TOP', 'MARK', 'MOUNT', 'SEAL', 'SLIP', 'DRIVER', ...(cfg.walkaround !== 'off' ? ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8'] : [])].map((s) => [s, need.has(s) && !photosOptional]);
   const missing = t?.simulated || photosOptional ? [] : [...need].filter((s) => !w.photos.some((p) => p.slot === s));
   // Why a Next button is greyed out, in plain words under it.
-  const destWhy = [!w.fromSiteId && 'the loading place', !(w.toSiteId || w.to) && 'where the truck is going'].filter(Boolean);
+  const destWhy = [!(w.fromSiteId || w.from) && 'the loading place', !(w.toSiteId || w.to) && 'where the truck is going'].filter(Boolean);
   const loadWhy = [
     !w.materialId && 'the material (tap one at the top)',
     !(Number(w.tareKg) >= 500) && 'the empty weight (tare), at least 500 kg',
@@ -331,26 +290,61 @@ export default function Loading() {
 
       {w.step === 3 && (
         <div className="col">
-          <h2>3. Where is it going?</h2>
-          {loadingSites.length !== 1 ? (
-            <Field label="Loading place (where you are)">
-              <select value={w.fromSiteId} onChange={(e) => set({ fromSiteId: e.target.value, toSiteId: '' })}>
-                <option value="">Choose…</option>
-                {loadingSites.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
-              </select>
-            </Field>
-          ) : <p className="muted small">Loading place: <b>{loadingSites[0].name}</b></p>}
-          <div className="col gap-s">
-            {destSites.map((s) => (
-              <button key={s._id} className={`btn ${w.toSiteId === s._id ? '' : 'ghost'}`} style={{ justifyContent: 'space-between' }} onClick={() => set({ toSiteId: s._id, to: null, routeId: '' })} data-testid="dest">
-                <span>{s.name}</span>
-                <span className="num small">{from ? fmtDist(distM(from, s) * 1.3) : ''}</span>
+          <h2>3. Where from, where to?</h2>
+          <div className="trip-ends" data-testid="trip-ends">
+            {cfg.allowCustomStart ? (
+              <button type="button" className="trip-end" onClick={() => setPicker('from')} data-testid="from-pick">
+                <span className="end-dot from" />
+                <span className="grow"><small>Loading place</small><b>{from?.name || 'Search or drop a pin'}</b></span>
+                <ChevronRight size={18} />
               </button>
-            ))}
+            ) : loadingSites.length !== 1 ? (
+              <label className="trip-end static">
+                <span className="end-dot from" />
+                <select className="grow" value={w.fromSiteId} onChange={(e) => set({ fromSiteId: e.target.value, from: null, toSiteId: '', routeId: '' })} aria-label="Loading place">
+                  <option value="">Choose the loading place…</option>
+                  {loadingSites.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+                </select>
+              </label>
+            ) : (
+              <div className="trip-end static"><span className="end-dot from" /><span className="grow"><small>Loading place</small><b>{loadingSites[0].name}</b></span></div>
+            )}
             {cfg.allowCustomDestination ? (
-              <button className={`btn ${w.to ? '' : 'ghost'}`} onClick={() => setPicker(true)}>{w.to ? `On the map: ${w.to.name}` : 'Another place — pick on the map'}</button>
-            ) : null}
+              <button type="button" className="trip-end" onClick={() => setPicker('to')} data-testid="to-pick">
+                <span className="end-dot to" />
+                <span className="grow"><small>Destination</small><b>{toPlace?.name || 'Search or drop a pin'}</b></span>
+                {from && toPlace ? <span className="num small muted nowrap">{fmtDist(distM(from, toPlace) * 1.3)}</span> : null}
+                <ChevronRight size={18} />
+              </button>
+            ) : (
+              <div className="trip-end static"><span className="end-dot to" /><span className="grow"><small>Destination</small><b>{toPlace?.name || 'Choose below'}</b></span></div>
+            )}
           </div>
+          {destSites.length ? (
+            <div className="col gap-s">
+              <span className="small muted">Saved destinations</span>
+              <div className="chips-row">
+                {destSites.map((s) => (
+                  <button key={s._id} type="button" className={`chip-btn${w.toSiteId === s._id ? ' on' : ''}`} onClick={() => set({ toSiteId: s._id, to: null, routeId: '' })} data-testid="dest">
+                    {s.name}{from ? <small className="num"> · {fmtDist(distM(from, s) * 1.3)}</small> : null}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {from && toPlace ? (
+            <div className="ends-map">
+              <MapView
+                markers={[
+                  { id: 'from', lat: from.lat, lon: from.lon, color: '#1d5fa6', size: 24, label: `From: ${from.name}`, showLabel: true },
+                  { id: 'to', lat: toPlace.lat, lon: toPlace.lon, color: '#c4311d', size: 24, label: `To: ${toPlace.name}`, showLabel: true },
+                ]}
+                lines={[{ points: [[from.lat, from.lon], [toPlace.lat, toPlace.lon]], color: '#8d897c', weight: 3, dashed: true }]}
+                fitKey={`${from.lat},${from.lon}>${toPlace.lat},${toPlace.lon}`}
+                style={{ height: '100%' }}
+              />
+            </div>
+          ) : null}
           {routes.length > 1 ? (
             <Field label="Approved route">
               <select value={w.routeId} onChange={(e) => set({ routeId: e.target.value })}>
@@ -361,7 +355,32 @@ export default function Loading() {
           ) : null}
           <Needed why={destWhy} />
           <button className="btn big" disabled={!destOk} onClick={() => set({ step: 4 })} data-testid="dest-next">Next</button>
-          {picker ? <DestinationPicker from={from} onClose={() => setPicker(false)} onPick={(p) => { set({ to: p, toSiteId: '', routeId: '' }); setPicker(false); }} /> : null}
+          {picker === 'from' ? (
+            <PlacePicker
+              kind="from"
+              saved={fromSaved}
+              value={from ? { siteId: w.fromSiteId, name: from.name, lat: from.lat, lon: from.lon, address: w.from?.address } : null}
+              other={toPlace}
+              onClose={() => setPicker('')}
+              onPick={(p) => {
+                set(p.siteId ? { fromSiteId: p.siteId, from: null, routeId: '', ...(w.toSiteId === p.siteId ? { toSiteId: '' } : {}) } : { fromSiteId: '', from: { lat: p.lat, lon: p.lon, name: p.name, address: p.address }, routeId: '' });
+                setPicker('');
+              }}
+            />
+          ) : null}
+          {picker === 'to' ? (
+            <PlacePicker
+              kind="to"
+              saved={destSites}
+              value={toPlace ? { siteId: w.toSiteId, name: toPlace.name, lat: toPlace.lat, lon: toPlace.lon } : null}
+              other={from}
+              onClose={() => setPicker('')}
+              onPick={(p) => {
+                set(p.siteId ? { toSiteId: p.siteId, to: null, routeId: '' } : { toSiteId: '', to: { lat: p.lat, lon: p.lon, name: p.name, radiusM: 300 }, routeId: '' });
+                setPicker('');
+              }}
+            />
+          ) : null}
         </div>
       )}
 
@@ -451,7 +470,7 @@ export default function Loading() {
               <dt>Truck</dt><dd className="num">{w.plate.plate}</dd>
               <dt>Tracker</dt><dd className="num">{t.code}{w.tracker2 ? ` + hidden ${w.tracker2.code}` : ''}</dd>
               <dt>From</dt><dd>{from?.name}</dd>
-              <dt>To</dt><dd>{w.toSiteId ? base.sites.find((s) => s._id === w.toSiteId)?.name : w.to?.name}</dd>
+              <dt>To</dt><dd>{toPlace?.name}</dd>
               <dt>Material</dt><dd>{material?.name}</dd>
               <dt>Tare / gross</dt><dd className="num">{kg(w.tareKg)} / {kg(w.grossKg)}</dd>
               <dt>Net</dt><dd className="num">{kg(net)}</dd>

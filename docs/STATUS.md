@@ -1,11 +1,17 @@
 # Vigilode: what is built, and what is not
 
-Version 5.7.0 (18 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
+Version 5.8.0 (18 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
 The item-by-item table is in **docs/BLUEPRINT-STATUS.md**: 174 built, 17 ready (the software is built and
 tested with made-up data, and works once your account or device for that service is connected), 0 part-built,
 0 not built, and 7 that need hardware the software cannot replace (Bluetooth tether, unmanned weighbridge,
 3D scanner or LiDAR, material taggant, drones). No software can make theft impossible; this one makes it hard
 to hide.
+
+## Added in version 5.8: loading place and destination found by search or pinned on the map
+- Loading step 3 has From and To cards and a `PlacePicker` (components/PlacePicker.jsx). It searches as you type (saved places first, then `/api/geocode` near the other end), has "Use where I am", lets you tap the map to drop or move the pin (named by `/api/geocode/reverse`), and has an editable name. Saved destinations are chips, and a preview map shows both ends.
+- `/api/geocode` uses Photon (`PHOTON_URL`, default https://photon.komoot.io, `off` to skip) inside India, biased to the given point, with Nominatim as a fallback (one request a second). Answers are cached. `/api/geocode/reverse` names a point the same way.
+- `POST /api/trips` accepts `from: { lat, lon, name, address }` when rule `allowCustomStart` (default on, owner only) is on. A saved loading place within 250 m (or its radius) is used; otherwise a new `Site` (LOADING, 300 m, `addedFrom: 'trip'`, `addedByName`) is saved with the trip, and the places cache is refreshed. A loader posted at other sites is also posted at the place they loaded at (audited). With the rule on, any saved loading place may be chosen. Destinations off the list work as before (`allowCustomDestination`).
+- One new end-to-end check (70 in all).
 
 ## Added in version 5.7: a page for each tracker, optional photos
 - `/admin/trackers/[id]` shows battery, last signal, distance and moving time for the chosen hours (2 h to 30 days). It draws the track on the map, with the places it stood 10 min or more, and the current trip's places. It also lists the last 25 trips (with the hidden tracker and practice trips marked), the hand-over log and its raw messages. It has Edit (SIM number, model, notes, tracker ID) and Remove. 365GPS trackers also get text commands with copy and `sms:` links.

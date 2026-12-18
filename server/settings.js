@@ -60,6 +60,7 @@ export const RULES = {
   strictTracker: [true, null, null, 'Tracker must be reporting from the loading place before a trip can start', 'Place lock', true],
   staffMaxAccuracyM: [150, 20, 2000, 'Phone location must be at least this accurate (metres)', 'Place lock'],
   allowCustomDestination: [true, null, null, 'Loading staff may pick a destination on the map (not only saved sites)', 'Place lock', true],
+  allowCustomStart: [true, null, null, 'Loading may start at any place found by search or pinned on the map, not only saved loading places. A new place is saved as a loading place and the person loading is posted there', 'Place lock', true],
 
   gateWaitMin: [120, 15, 1440, 'A truck that reached the destination but is not received after this many minutes raises a warning', 'Unloading'],
   secondApprover: [true, null, null, 'A trip with a critical flag needs a second person (supervisor, manager or admin) to approve before it is completed', 'Unloading', true],

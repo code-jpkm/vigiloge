@@ -1116,6 +1116,36 @@ test('v5.7: a tracker page (map, trips, history), a new SIM number, remove and a
   s.destroy();
 });
 
+test('v5.8: a truck can be loaded at any place found by search or pinned on the map', async () => {
+  const sim = ok(await owner.post('/api/admin/devices', { simulated: true }), 'practice tracker').item;
+  const material = ok(await owner.get('/api/trips/base'), 'base').materials[0];
+  const pinned = { lat: A.lat + 0.05, lon: A.lon + 0.05, name: 'Barbil Mine Gate 1', address: 'Barbil, Odisha' };
+  const body = { plate: 'OD09AB1234', plateMethod: 'SCAN', code: sim.code, from: pinned, to: { lat: A.lat + 0.12, lon: A.lon + 0.12, name: 'Test Plant', radiusM: 300 }, materialId: material._id, tareKg: 9500, grossKg: 34500, driverName: 'Test Driver', driverPhone: '9876500088', consentMethod: 'READ_OUT' };
+  ok(await owner.put('/api/admin/settings', { allowCustomStart: false }), 'only saved loading places');
+  const refused = await owner.post('/api/trips', body);
+  assert.equal(refused.status, 400, 'a pinned loading place is refused when the rule is off');
+  assert.match(refused.body.error, /loading place/);
+  ok(await owner.put('/api/admin/settings', { allowCustomStart: true }), 'any place');
+  assert.equal(ok(await owner.get('/api/auth/me'), 'me').config.allowCustomStart, true, 'the screens are told');
+  const t1 = ok(await owner.post('/api/trips', body), 'loaded at a pinned place').trip;
+  assert.equal(t1.fromName, 'Barbil Mine Gate 1');
+  const places = () => owner.get('/api/admin/sites').then((r) => ok(r, 'places').items);
+  const made = (await places()).find((s) => s.name === 'Barbil Mine Gate 1');
+  assert.ok(made, 'saved as a place');
+  assert.equal(made.kind, 'LOADING');
+  assert.equal(made.addedFrom, 'trip');
+  assert.equal(String(t1.fromSiteId), String(made._id), 'the trip starts there');
+  assert.ok(Math.abs(t1.from.lat - pinned.lat) < 1e-6 && t1.from.radiusM === 300, 'with the pinned point and a 300 m circle');
+  ok(await owner.post(`/api/trips/${t1._id}/cancel`, { reason: 'test only' }), 'cancel');
+  // A pin about 80 m away is the same place, not a new one.
+  const t2 = ok(await owner.post('/api/trips', { ...body, from: { lat: pinned.lat + 0.0007, lon: pinned.lon, name: 'Another name' } }), 'a second truck there').trip;
+  assert.equal(String(t2.fromSiteId), String(made._id), 'the saved place is used again');
+  assert.equal((await places()).filter((s) => s.addedFrom === 'trip').length, 1, 'no second copy');
+  ok(await owner.post(`/api/trips/${t2._id}/cancel`, { reason: 'test only' }), 'cancel');
+  const noName = await owner.post('/api/trips', { ...body, from: { lat: pinned.lat + 0.03, lon: pinned.lon, name: '' } });
+  assert.equal(noName.status, 400, 'a new loading place needs a name');
+});
+
 test('v5.5: the Android app keeps its push address, and one phone alerts one person', async () => {
   const token = 'ExponentPushToken[abcdefghij0123456789]';
   assert.equal((await control.post('/api/push/app', { token: 'not-a-push-address' })).status, 400, 'a wrong address is refused');

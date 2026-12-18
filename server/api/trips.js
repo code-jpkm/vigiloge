@@ -2,7 +2,7 @@
 import { gateCheck, isLive } from '../blacklist.js';
 import express from 'express';
 import mongoose from 'mongoose';
-import { Trip, Device, Vehicle, Driver, Material, Site, Route, Transporter, Stop, Alert, Position, Zone, ACTIVE_TRIP, nextSeq, isId } from '../models.js';
+import { Trip, Device, Vehicle, Driver, Material, Site, Route, Transporter, Stop, Alert, Position, Zone, User, ACTIVE_TRIP, nextSeq, isId } from '../models.js';
 import { h, bad, need, siteAllowed } from '../auth.js';
 import { audit } from '../audit.js';
 import { getSettings } from '../settings.js';
@@ -12,7 +12,7 @@ import { cleanPlate, isValidPlate, formatPlate } from '../../lib/plates.js';
 import { distM, fmtDist, nearestOnLine, windowState } from '../../lib/geo.js';
 import { buildPass } from '../pass.js';
 import { notifyPhone } from '../notify.js';
-import { withTrip, raise } from '../engine/rules.js';
+import { withTrip, raise, invalidatePlaces } from '../engine/rules.js';
 import { forgetCache } from '../engine/ingest.js';
 import { stopSim } from '../engine/simulator.js';
 import { toleranceFor } from '../../lib/bands.js';
@@ -240,9 +240,25 @@ router.post('/', need('LOADER', 'SUPERVISOR', 'ADMIN'), h(async (req, res) => {
   const platePhoto = isId(String(b.platePhotoId || ''));
   if (plateMethod !== 'SCAN' && !platePhoto && !S.photosOptional) throw bad('Take a photo of the number plate. It is kept with the trip when the number was typed or corrected.');
 
-  const from = isId(String(b.fromSiteId || '')) ? await Site.findOne({ _id: b.fromSiteId, active: true }).lean() : null;
+  // The loading place: a saved one, or (rule "allowCustomStart") any point found by search or pinned on the map.
+  // A point within 250 m of a saved loading place is that place; otherwise it is saved as a new loading place
+  // together with the trip. Either way the person loading is posted there, so they can start the truck.
+  let from = isId(String(b.fromSiteId || '')) ? await Site.findOne({ _id: b.fromSiteId, active: true }).lean() : null;
+  let newFrom = null;
+  if (!from && b.from && S.allowCustomStart) {
+    const p = latLon(b.from, 'Loading place');
+    const near = (await Site.find({ active: true, kind: { $in: ['LOADING', 'BOTH'] } }).lean())
+      .map((s) => ({ s, d: distM(s, p) }))
+      .filter(({ s, d }) => d <= Math.max(250, s.radiusM || 0))
+      .sort((a, z) => a.d - z.d)[0]?.s;
+    if (near) from = near;
+    else {
+      newFrom = { _id: new mongoose.Types.ObjectId(), name: str(b.from.name, 'Name of the loading place', { min: 2, max: 80 }), kind: 'LOADING', lat: p.lat, lon: p.lon, radiusM: 300, address: str(b.from.address, 'Address', { max: 200 }) || undefined };
+      from = newFrom;
+    }
+  }
   if (!from || from.kind === 'UNLOADING') throw bad('Choose the loading place.');
-  if (!siteAllowed(req.user, from._id)) throw bad('You are not posted at this loading place.', 403);
+  if (!S.allowCustomStart && !siteAllowed(req.user, from._id)) throw bad('You are not posted at this loading place.', 403);
 
   let to, toName, toSite = null;
   if (isId(String(b.toSiteId || ''))) {
@@ -361,6 +377,16 @@ router.post('/', need('LOADER', 'SUPERVISOR', 'ADMIN'), h(async (req, res) => {
   }
   try {
     if (!vehicle) vehicle = await Vehicle.create({ plate, transporterId: transporterId || undefined, tareKg });
+    if (newFrom) {
+      await Site.create({ ...newFrom, addedFrom: 'trip', addedByName: req.user.name });
+      invalidatePlaces();
+      audit(req, 'CREATE', 'Site', newFrom._id, `Loading place added while loading ${formatPlate(plate)}: ${newFrom.name} (${newFrom.lat.toFixed(5)}, ${newFrom.lon.toFixed(5)})`);
+    }
+    if (req.user.siteIds?.length && !siteAllowed(req.user, from._id)) {
+      await User.updateOne({ _id: req.user._id }, { $addToSet: { siteIds: from._id } });
+      req.user.siteIds = [...req.user.siteIds, from._id];
+      audit(req, 'UPDATE', 'User', req.user._id, `${req.user.name} is now also posted at ${from.name} (loaded a truck there)`);
+    }
     const day = new Date(Date.now() + S.tzOffsetMin * 60000).toISOString().slice(2, 10).replace(/-/g, '');
     const trip = await Trip.create({
       _id: tripId, tripNo: `VGL-${day}-${String(await nextSeq(`trip:${day}`)).padStart(3, '0')}`, status: 'LOADING', sim: !!dev.simulated,

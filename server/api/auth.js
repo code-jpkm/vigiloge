@@ -102,7 +102,7 @@ router.get('/me', need(), h(async (req, res) => {
   res.json({
     user: publicUser(req.user, S),
     config: {
-      companyName: S.companyName, strictLocation: S.strictLocation, allowCustomDestination: S.allowCustomDestination,
+      companyName: S.companyName, strictLocation: S.strictLocation, allowCustomDestination: S.allowCustomDestination, allowCustomStart: S.allowCustomStart,
       requireMountPhoto: S.requireMountPhoto, requireDriverPhoto: S.requireDriverPhoto, requireLoadPhotos: S.requireLoadPhotos, requireDocs: S.requireDocs, requireConsent: S.requireConsent,
       requireSelfie: S.requireSelfie, cameraOnly: S.cameraOnly, secondApprover: S.secondApprover, controlRoomPhone: S.controlRoomPhone, duressPhrase: ['OWNER', 'ADMIN', 'MANAGER', 'CONTROL'].includes(req.user.role) ? S.duressPhrase : '',
       plateServer: !!env('PLATE_RECOGNIZER_TOKEN'), tileUrl: env('MAP_TILE_URL', 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'),
