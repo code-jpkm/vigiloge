@@ -1,6 +1,7 @@
 // Everything a tracker says arrives here, whatever way it came in (TCP gateway, phone app, Traccar, simulator).
 import { Device, Position, PacketLog } from '../models.js';
 import { onPosition, onPosition2, onDeviceAlarm, onBattery } from './rules.js';
+import { cellFix } from './cellfix.js';
 
 const unknown = new Map(); // trackers heard from but not yet registered
 const cache = new Map(); // tracker id -> { id, at }
@@ -122,6 +123,8 @@ async function handle(m) {
     }
   }
   await Device.updateOne({ _id: dev._id }, { $set: set });
+  // No GPS, only phone towers: work out a rough position in the background (never holds up the queue).
+  if (m.via === 'cells') cellFix(dev, m, now);
   if (dev.currentTripId) {
     if (pos) await (dev.shadow ? onPosition2(dev.currentTripId, pos) : onPosition(dev.currentTripId, pos, now));
     if (m.alarm) await onDeviceAlarm(dev.currentTripId, m.alarm, pos, now);

@@ -205,6 +205,8 @@ export const Device = make('Device', {
   tzOffsetMin: { type: Number, default: 0 },
   lastSeenAt: Date,
   lastPos: { lat: Number, lon: Number, speed: Number, course: Number, t: Date },
+  // Rough position worked out from the phone towers (and Wi-Fi) it hears, for when GPS cannot see the sky.
+  cellPos: { lat: Number, lon: Number, accM: Number, t: Date, via: String },
   currentTripId: Id,
   siteId: Id,
   statusAt: Date,
@@ -413,6 +415,17 @@ export const AuditLog = make('AuditLog', {
   prevHash: String,
   hash: String,
 });
+
+// Where a set of phone towers (and Wi-Fi) is, as Google answered. Towers do not move, so one answer serves
+// every tracker that hears the same set, and a parked truck costs one lookup.
+export const CellFix = make('CellFix', {
+  key: { type: String, required: true, unique: true },
+  lat: Number,
+  lon: Number,
+  accM: Number,
+  found: { type: Boolean, default: true },
+  at: { type: Date, default: Date.now },
+}, [[{ at: 1 }, { expireAfterSeconds: 60 * 24 * 3600 }]]);
 
 export const PacketLog = make('PacketLog', {
   at: Date,

@@ -1,11 +1,17 @@
 # Vigilode: what is built, and what is not
 
-Version 5.8.1 (20 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
+Version 5.9.0 (20 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
 The item-by-item table is in **docs/BLUEPRINT-STATUS.md**: 174 built, 17 ready (the software is built and
 tested with made-up data, and works once your account or device for that service is connected), 0 part-built,
 0 not built, and 7 that need hardware the software cannot replace (Bluetooth tether, unmanned weighbridge,
 3D scanner or LiDAR, material taggant, drones). No software can make theft impossible; this one makes it hard
 to hide.
+
+## Added in version 5.9: Google Maps, and a rough position from phone towers
+- **Google map pictures** in every map (components/MapView.jsx) through the official Map Tiles API: a session per style (road, satellite, hybrid = satellite with road labels; the road map in Dark glass uses a dark Google style), tiles from tile.googleapis.com, and the copyright line from the viewport call, shown as "Google Maps · Map data ©…" in the corner. The key comes from `GOOGLE_MAPS_BROWSER_KEY` through the signed-in settings (`config.googleMapsKey`); it is never the server key. If Google refuses the key or the tiles, the map goes back to OpenStreetMap and Esri for that page. The police watch link and the bird's-eye 3D view keep the free maps.
+- **Rough position from phone towers** (server/engine/cellfix.js): when a 365GPS tracker sends a cell-tower report (0x18 etc.) and its GPS is older than 3 minutes, the towers (and Wi-Fi, when 2 or more hotspots) go to Google's Geolocation API (`GOOGLE_MAPS_API_KEY`, or `GOOGLE_GEOLOCATION_KEY`; `considerIp: false`). The answer is saved as `device.cellPos` { lat, lon, accM, t, via } and never as a GPS position, so no theft rule acts on it. Costs: answers are kept per set of towers in the `CellFix` collection (60 days; unknown sets are asked again after a day), one lookup per tracker a minute at most (`CELLFIX_GAP_MS`), none while GPS is fresh, none for reports saved offline, and owner rule `cellFixPerDay` (default 1000, 0 = off). A refused key pauses lookups for 10 minutes.
+- **Tracker page**: the rough position is an orange dashed circle (its accuracy) with "About here (from phone towers) · 2 min ago"; Follow goes there; the Last position tile links it to Google Maps; the reason box says "within 1.4 km, 2 min ago", or how to switch it on. `/history` returns `cellFix: { on, lookupsToday, lastError }`.
+- One new end-to-end check with a stand-in Geolocation API (72 in all).
 
 ## Added in version 5.8.1: an old position while the tracker is connected
 - A live point from a 365GPS tracker (type 0x10) whose clock is more than 10 minutes behind takes the time it arrived, so a moving truck is never shown as "3 h ago". Points it saved while it had no network (0x11) keep their own time and never move the last position back.

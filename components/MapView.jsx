@@ -21,6 +21,49 @@ const BASES = {
   satellite: { label: 'Satellite' },
   hybrid: { label: 'Hybrid' },
 };
+// Google map pictures through the official Map Tiles API: one session per map style (Google keeps it two
+// weeks; it is kept for this browser tab), tiles from tile.googleapis.com, and the copyright line Google
+// gives for what is on screen. Used when the server hands out a browser key (GOOGLE_MAPS_BROWSER_KEY);
+// if Google refuses, the map quietly goes back to OpenStreetMap and Esri.
+const GTILE = 'https://tile.googleapis.com';
+const GKIND = { streets: { mapType: 'roadmap' }, satellite: { mapType: 'satellite' }, hybrid: { mapType: 'satellite', layerTypes: ['layerRoadmap'] } };
+const GDARK = [
+  { elementType: 'geometry', stylers: [{ color: '#1f2630' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#1f2630' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#9aa4b2' }] },
+  { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#4a5566' }] },
+  { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#252e3a' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#1d3027' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#343e4c' }] },
+  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#202833' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#6b5a3e' }] },
+  { featureType: 'road.highway', elementType: 'labels.text.fill', stylers: [{ color: '#e0c58f' }] },
+  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#2b3442' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#14202e' }] },
+  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#516277' }] },
+];
+const gMemo = {};
+let gBroken = false;
+async function googleSession(key, kind, dark) {
+  const id = `vgl_gs_${kind}${dark ? '_dark' : ''}_${key.slice(-8)}`;
+  const now = Date.now() / 1000;
+  let hit = gMemo[id];
+  if (!hit) { try { hit = JSON.parse(window.sessionStorage.getItem(id) || 'null'); } catch { hit = null; } }
+  if (hit?.session && Number(hit.expiry) - 3600 > now) return (gMemo[id] = hit);
+  const make = async (extra) => {
+    const res = await fetch(`${GTILE}/v1/createSession?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...GKIND[kind], language: 'en-US', region: 'IN', ...extra }) });
+    if (!res.ok) throw new Error(`Google map session ${res.status}`);
+    return res.json();
+  };
+  let s;
+  try { s = await make(dark ? { styles: GDARK } : {}); } catch (e) { if (!dark) throw e; s = await make({}); }
+  if (!s?.session) throw new Error('Google map session missing');
+  hit = { session: s.session, expiry: Number(s.expiry) || now + 86400 };
+  gMemo[id] = hit;
+  try { window.sessionStorage.setItem(id, JSON.stringify(hit)); } catch { /* storage off */ }
+  return hit;
+}
+const escapeHtml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const handle = (Lf, color, size = 16, cls = '') => Lf.divIcon({ className: '', iconSize: [size, size], iconAnchor: [size / 2, size / 2], html: `<div class="edit-handle ${cls}" style="width:${size}px;height:${size}px;border-color:${color}"></div>` });
 const eastOf = (lat, lon, m) => [lat, lon + m / (111320 * Math.cos((lat * Math.PI) / 180))];
 
@@ -36,7 +79,11 @@ export default function MapView({ markers = [], circles = [], lines = [], polygo
   const editRef = useRef(edit);
   const lastFit = useRef(null);
   const note = useRef(null);
+  const baseSeq = useRef(0);
+  const layerRef = useRef('streets');
+  const gAttr = useRef({ text: '', session: '', timer: null, on: false });
   const me = useMe();
+  const gkey = me?.config?.googleMapsKey || '';
   const [layer, setLayer] = useState('streets');
   const [full, setFull] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -149,13 +196,42 @@ export default function MapView({ markers = [], circles = [], lines = [], polygo
   // The map library loads after the first render, so always call the newest draw().
   const drawRef = useRef(draw);
   drawRef.current = draw;
+  const googleCopyrightRef = useRef(null);
   const editDrawRef = useRef(drawEdit);
   editDrawRef.current = drawEdit;
+
+  // The Google copyright line follows what is on screen (Google's rules); the logo rule is met with the
+  // words "Google Maps", which Google allows where space is short.
+  const setGoogleText = (text) => {
+    const ctl = map.current?.attributionControl;
+    if (!ctl) return;
+    if (gAttr.current.text) ctl.removeAttribution(gAttr.current.text);
+    gAttr.current.text = text;
+    if (text) ctl.addAttribution(text);
+  };
+  const googleCopyright = () => {
+    clearTimeout(gAttr.current.timer);
+    gAttr.current.timer = setTimeout(async () => {
+      const m = map.current;
+      const session = gAttr.current.session;
+      if (!m || !session || !gAttr.current.on) return;
+      const b = m.getBounds();
+      const c = (v, lim) => Math.max(-lim + 1e-6, Math.min(lim - 1e-6, v)).toFixed(6);
+      const q = new URLSearchParams({ session, key: gkey, zoom: String(Math.round(m.getZoom())), north: c(b.getNorth(), 90), south: c(b.getSouth(), 90), east: c(b.getEast(), 180), west: c(b.getWest(), 180) });
+      try {
+        const j = await fetch(`${GTILE}/tile/v1/viewport?${q}`).then((r) => r.json());
+        if (gAttr.current.on && gAttr.current.session === session) setGoogleText(`Google Maps${j?.copyright ? ` &middot; ${escapeHtml(j.copyright)}` : ''}`);
+      } catch { /* keep the words already shown */ }
+    }, 600);
+  };
 
   const setBase = (name) => {
     const Lf = L.current;
     if (!Lf || !map.current) return;
-    for (const t of Object.values(base.current)) map.current.removeLayer(t);
+    const seq = ++baseSeq.current;
+    layerRef.current = name;
+    box.current?.classList.toggle('sat', name !== 'streets');
+    const clear = () => { for (const t of Object.values(base.current)) map.current?.removeLayer(t); base.current = {}; };
     const make = (url, attribution, extra = {}) => {
       const t = Lf.tileLayer(url, { maxZoom: 19, maxNativeZoom: 19, attribution, referrerPolicy: 'strict-origin-when-cross-origin', ...extra });
       // If the map picture cannot be fetched (no internet, or the map service refuses), say so instead of a blank map.
@@ -164,14 +240,41 @@ export default function MapView({ markers = [], circles = [], lines = [], polygo
       t.on('tileerror', () => { bad++; if (bad >= 6 && !good && note.current) note.current.style.display = 'block'; });
       return t;
     };
+    if (gkey && !gBroken && GKIND[name]) {
+      const dark = name === 'streets' && document.documentElement.classList.contains('glass');
+      googleSession(gkey, name, dark).then((sess) => {
+        if (seq !== baseSeq.current || !map.current) return;
+        clear();
+        const t = make(`${GTILE}/v1/2dtiles/{z}/{x}/{y}?session=${encodeURIComponent(sess.session)}&key=${encodeURIComponent(gkey)}`, '', { maxZoom: 20, maxNativeZoom: name === 'streets' ? 20 : 19 });
+        // A key that Google refuses for tiles (wrong website on the key, API switched off): back to the free maps.
+        let good = 0, bad = 0;
+        t.on('tileload', () => { good++; });
+        t.on('tileerror', () => { bad++; if (bad >= 6 && !good) { gBroken = true; if (seq === baseSeq.current) setBase(layerRef.current); } });
+        base.current = { 0: t };
+        t.addTo(map.current).bringToBack();
+        gAttr.current.on = true;
+        gAttr.current.session = sess.session;
+        setGoogleText('Google Maps');
+        googleCopyright();
+      }).catch(() => { gBroken = true; if (seq === baseSeq.current) setBase(name); });
+      return;
+    }
+    clear();
+    gAttr.current.on = false;
+    setGoogleText('');
     const sat = 'Imagery &copy; Esri, Maxar, Earthstar Geographics';
     const list = name === 'streets' ? [make(urls.streets, '&copy; OpenStreetMap contributors', { className: 'tiles-street' })]
       : name === 'satellite' ? [make(urls.satellite, sat, { maxNativeZoom: 18 })]
       : [make(urls.satellite, sat, { maxNativeZoom: 18 }), make(`${ESRI}/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}`, '', { maxNativeZoom: 18, opacity: 0.9 }), make(`${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`, '', { maxNativeZoom: 18 })];
     base.current = Object.fromEntries(list.map((t, i) => [i, t]));
     list.forEach((t) => t.addTo(map.current).bringToBack());
-    box.current?.classList.toggle('sat', name !== 'streets');
   };
+  const setBaseRef = useRef(setBase);
+  setBaseRef.current = setBase;
+  googleCopyrightRef.current = googleCopyright;
+  // The Google key arrives with the signed-in settings, which may come after the map was made.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (map.current) setBase(layerRef.current); }, [gkey]);
 
   useEffect(() => {
     let dead = false;
@@ -189,14 +292,26 @@ export default function MapView({ markers = [], circles = [], lines = [], polygo
       group.current = Lf.layerGroup().addTo(map.current);
       editGroup.current = Lf.layerGroup().addTo(map.current);
       map.current.on('click', (e) => clickRef.current?.(e.latlng.lat, e.latlng.lng));
+      map.current.on('moveend', () => { if (gAttr.current.on) googleCopyrightRef.current(); });
       drawRef.current();
       editDrawRef.current();
       setTimeout(() => { if (!map.current) return; map.current.invalidateSize({ animate: false }); drawRef.current(); }, 250);
     })();
     const onFs = () => { setFull(!!document.fullscreenElement); setTimeout(() => map.current?.invalidateSize(), 200); };
     document.addEventListener('fullscreenchange', onFs);
+    // Dark glass on or off: the Google street map has its own dark style, so it is fetched again.
+    let wasDark = document.documentElement.classList.contains('glass');
+    const theme = new MutationObserver(() => {
+      const dark = document.documentElement.classList.contains('glass');
+      if (dark === wasDark) return;
+      wasDark = dark;
+      if (gAttr.current.on && layerRef.current === 'streets') setBaseRef.current('streets');
+    });
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     return () => {
       dead = true;
+      theme.disconnect();
+      clearTimeout(gAttr.current.timer);
       document.removeEventListener('fullscreenchange', onFs);
       // Stop any moving animation first: removing a map mid-zoom leaves Leaflet calling into a dead map.
       const m = map.current;

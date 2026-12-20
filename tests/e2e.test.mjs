@@ -8,6 +8,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
+import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -70,7 +71,28 @@ let serial = 10;
 const sendPoint = async (s, p, t, speed) => { s.write(gt06.buildLocation({ time: t, lat: p.lat, lon: p.lon, speed, course: 90 }, serial++)); };
 const settle = async (ms = 400) => sleep(ms);
 
+// A stand-in for Google's Geolocation API: towers 404404 are unknown, anything else is found.
+const google = { calls: [], server: null, url: '' };
+
 before(async () => {
+  google.server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      let j = {};
+      try { j = JSON.parse(body); } catch { /* not JSON */ }
+      google.calls.push({ url: req.url, body: j });
+      res.setHeader('content-type', 'application/json');
+      if ((j.cellTowers || []).some((c) => c.cellId === 404404)) {
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: { code: 404, message: 'Not Found', errors: [{ domain: 'geolocation', reason: 'notFound' }] } }));
+        return;
+      }
+      res.end(JSON.stringify({ location: { lat: 23.6512, lng: 87.1402 }, accuracy: 1250.4 }));
+    });
+  });
+  await new Promise((r) => google.server.listen(0, '127.0.0.1', r));
+  google.url = `http://127.0.0.1:${google.server.address().port}/geolocation/v1/geolocate`;
   let uri = process.env.TEST_MONGODB_URI;
   if (!uri) {
     mem = createMemDb();
@@ -80,7 +102,7 @@ before(async () => {
   await db.dropDatabase();
   server = spawn(process.execPath, ['server.js'], {
     cwd: root,
-    env: { ...process.env, NODE_ENV: 'test', MONGODB_URI: uri, API_ONLY: '1', PORT: String(PORT), TRACKER_PORT: String(TPORT), AUTH_SECRET: 'e2e-secret-e2e-secret-e2e-secret-123', CAPTCHA_DISABLED: '1', OWNER_PASSWORD: 'OwnerPass1234', INGEST_KEY: 'ingest-key-123456', HOOK_KEY: 'hook-key-1234567' },
+    env: { ...process.env, NODE_ENV: 'test', MONGODB_URI: uri, API_ONLY: '1', PORT: String(PORT), TRACKER_PORT: String(TPORT), AUTH_SECRET: 'e2e-secret-e2e-secret-e2e-secret-123', CAPTCHA_DISABLED: '1', OWNER_PASSWORD: 'OwnerPass1234', INGEST_KEY: 'ingest-key-123456', HOOK_KEY: 'hook-key-1234567', GOOGLE_GEOLOCATION_KEY: 'test-geo-key', GOOGLE_GEOLOCATE_URL: google.url, GOOGLE_MAPS_BROWSER_KEY: 'test-browser-key', CELLFIX_GAP_MS: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -95,6 +117,7 @@ before(async () => {
 });
 
 after(async () => {
+  google.server?.close();
   sock?.destroy();
   server?.kill('SIGTERM');
   await db?.close();
@@ -1175,6 +1198,75 @@ test('v5.8.1: a tracker whose clock is behind stays current, and its page knows 
   const g = h.device.gps;
   assert.ok(g.noFixAt >= g.fixAt && g.cellAt && g.checkAt, `what it sent lately: ${JSON.stringify(g)}`);
   assert.ok(Date.now() - +new Date(h.device.lastPos.t) < 120000, 'a point without a fix does not move the position');
+  s.destroy();
+});
+
+test('v5.9: Google map pictures, and a rough position from phone towers when the tracker cannot see the sky', async () => {
+  const me = ok(await owner.get('/api/auth/me'), 'me');
+  assert.equal(me.config.googleMapsKey, 'test-browser-key', 'the maps get the browser key for Google map pictures');
+  const IMEI9 = luhnImei('86124567894596');
+  const made = ok(await owner.post('/api/admin/devices', { imei: IMEI9, model: 'G50M-L' }), 'tracker').item;
+  const s = await tracker();
+  s.write(topin.buildLogin(IMEI9));
+  await settle();
+  const page = () => owner.get(`/api/admin/devices/${made._id}/history`).then((r) => ok(r, 'tracker page'));
+  const waitFor = async (test) => {
+    for (let i = 0; i < 40; i++) {
+      const h = await page();
+      if (test(h)) return h;
+      await sleep(100);
+    }
+    return page();
+  };
+  const lbs = (cells) => s.write(topin.buildLbs({ cells, mcc: 405, mnc: 51, fourG: true }));
+  const T1 = [{ lac: 849, cell: 16273923, signal: 100 }, { lac: 849, cell: 16274023, signal: 108 }, { lac: 65534, cell: 4294967295, signal: 52 }];
+  const n0 = google.calls.length;
+
+  lbs(T1);
+  let h = await waitFor((x) => x.device.cellPos?.lat != null);
+  assert.deepEqual([h.device.cellPos.lat, h.device.cellPos.lon, h.device.cellPos.accM, h.device.cellPos.via], [23.6512, 87.1402, 1250, 'cells'], 'rough position from the towers');
+  assert.equal(google.calls.length, n0 + 1, 'Google asked once');
+  const sent = google.calls.at(-1);
+  assert.match(sent.url, /key=test-geo-key/);
+  assert.equal(sent.body.radioType, 'lte');
+  assert.equal(sent.body.considerIp, false, 'never a guess from the internet address');
+  assert.deepEqual(sent.body.cellTowers.map((c) => [c.mobileCountryCode, c.mobileNetworkCode, c.locationAreaCode, c.cellId, c.signalStrength]), [[405, 51, 849, 16273923, -100], [405, 51, 849, 16274023, -108]], 'the empty tower slot is left out');
+  assert.equal(h.cellFix.on, true);
+  assert.ok(!h.device.lastPos?.t, 'a rough position is never taken as a GPS position');
+
+  // The same towers again: the kept answer is used and Google is not asked.
+  const t1 = +new Date(h.device.cellPos.t);
+  await sleep(20);
+  lbs(T1);
+  h = await waitFor((x) => +new Date(x.device.cellPos.t) > t1);
+  assert.ok(+new Date(h.device.cellPos.t) > t1, 'refreshed from the kept answer');
+  assert.equal(google.calls.length, n0 + 1, 'towers do not move: no second lookup');
+
+  // Towers Google does not know: asked once, then remembered as unknown.
+  lbs([{ lac: 1, cell: 404404, signal: 90 }]);
+  await waitFor(() => google.calls.length > n0 + 1);
+  assert.equal(google.calls.length, n0 + 2);
+  lbs([{ lac: 1, cell: 404404, signal: 90 }]);
+  await settle();
+  await sleep(150);
+  assert.equal(google.calls.length, n0 + 2, 'an unknown set is not asked again at once');
+  assert.equal((await page()).device.cellPos.lat, 23.6512, 'the last good rough position stays');
+
+  // The daily limit: 0 switches lookups off.
+  ok(await owner.put('/api/admin/settings', { cellFixPerDay: 0 }), 'lookups off');
+  lbs([{ lac: 849, cell: 16274033, signal: 99 }]);
+  await settle();
+  await sleep(150);
+  assert.equal(google.calls.length, n0 + 2, 'no lookups when switched off');
+  ok(await owner.put('/api/admin/settings', { cellFixPerDay: 1000 }), 'lookups on');
+
+  // With a fresh GPS fix there is nothing to work out.
+  s.write(topin.buildGps({ time: Date.now(), lat: A.lat, lon: A.lon, speed: 12, course: 90 }));
+  await settle();
+  lbs([{ lac: 849, cell: 16274055, signal: 95 }]);
+  await settle();
+  await sleep(150);
+  assert.equal(google.calls.length, n0 + 2, 'no lookup while GPS is fresh');
   s.destroy();
 });
 

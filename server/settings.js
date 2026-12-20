@@ -45,6 +45,7 @@ export const RULES = {
   lowBatteryPct: [20, 5, 60, 'Tracker battery warning level (%)', 'Tracker'],
   minStartBatteryPct: [30, 0, 100, 'Do not start a trip with tracker battery below this (%)', 'Tracker'],
   freshFixSec: [600, 60, 3600, 'Tracker must have reported within this many seconds to start a trip', 'Tracker'],
+  cellFixPerDay: [1000, 0, 50000, 'Rough positions from phone towers: most Google lookups a day (0 = off)', 'Tracker', true],
 
   samePlaceM: [500, 50, 5000, 'At Start, the tracker and the loading staff phone must be within this many metres of each other', 'Place lock'],
   photosOptional: [true, null, null, 'Photos are optional: a missing photo never stops a trip (number plate, load, 360°, inspection, selfies). Switch off to make the compulsory-photo rules below apply', 'Place lock', true],

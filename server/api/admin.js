@@ -13,6 +13,7 @@ import { cleanPlate, isValidPlate } from '../../lib/plates.js';
 import { lineLengthM, simplify, distM } from '../../lib/geo.js';
 import { invalidatePlaces } from '../engine/rules.js';
 import { unknownTrackers, recentPackets, forgetCache, forgetUnknown, gpsSeen } from '../engine/ingest.js';
+import { cellFixStatus } from '../engine/cellfix.js';
 import { gatewayStatus, trackerConnected } from '../gateway/index.js';
 import { SCENARIOS, simList, startSim, stopSim } from '../engine/simulator.js';
 import { callStatus } from '../voice.js';
@@ -485,6 +486,7 @@ router.get('/devices/:id/history', VIEW, h(async (req, res) => {
     })),
     custody: [...(d.custody || [])].reverse().slice(0, 60),
     gateway: { host: env('PUBLIC_HOST', req.hostname), port: Number(env('PUBLIC_TRACKER_PORT', '')) || g.port || null },
+    cellFix: cellFixStatus(),
   });
 }));
 

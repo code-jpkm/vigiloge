@@ -105,6 +105,8 @@ router.get('/me', need(), h(async (req, res) => {
       companyName: S.companyName, strictLocation: S.strictLocation, allowCustomDestination: S.allowCustomDestination, allowCustomStart: S.allowCustomStart,
       requireMountPhoto: S.requireMountPhoto, requireDriverPhoto: S.requireDriverPhoto, requireLoadPhotos: S.requireLoadPhotos, requireDocs: S.requireDocs, requireConsent: S.requireConsent,
       requireSelfie: S.requireSelfie, cameraOnly: S.cameraOnly, secondApprover: S.secondApprover, controlRoomPhone: S.controlRoomPhone, duressPhrase: ['OWNER', 'ADMIN', 'MANAGER', 'CONTROL'].includes(req.user.role) ? S.duressPhrase : '',
+      // Google map pictures: a browser key locked to this website (Map Tiles API), never the server key.
+      googleMapsKey: env('GOOGLE_MAPS_BROWSER_KEY'),
       plateServer: !!env('PLATE_RECOGNIZER_TOKEN'), tileUrl: env('MAP_TILE_URL', 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'),
       satelliteUrl: env('SATELLITE_TILE_URL', ''), terrainUrl: env('TERRAIN_TILE_URL', 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'),
       requireInspectionPhoto: S.requireInspectionPhoto, alwaysInspect: S.alwaysInspect, photosOptional: S.photosOptional,

@@ -37,8 +37,12 @@ function standings(track) {
   return out;
 }
 
+const fmtAcc = (m) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.max(50, Math.round((m || 0) / 50) * 50)} m`);
+// The rough position from phone towers, when it is newer than the last GPS position.
+const roughOf = (d) => (d?.cellPos?.lat != null && (!d.lastPos?.t || +new Date(d.cellPos.t) > +new Date(d.lastPos.t)) ? d.cellPos : null);
+
 // Why the position is old while the tracker is still talking to us, from what it sent lately.
-function gpsWhy(d, now, has365) {
+function gpsWhy(d, now, has365, cellOn) {
   const heard = d.connected || (d.lastSeenAt && now - +new Date(d.lastSeenAt) < 15 * 60000);
   const age = d.lastPos?.t ? now - +new Date(d.lastPos.t) : Infinity;
   if (!d.active || !heard || age < 10 * 60000) return null;
@@ -46,7 +50,14 @@ function gpsWhy(d, now, has365) {
   const lately = (at) => at && now - at < 20 * 60000;
   const head = age === Infinity ? 'No GPS position yet' : `No new position for ${duration(age / 60000)}`;
   if (lately(g.noFixAt) && !(g.fixAt > g.noFixAt)) return `${head}: it is sending positions without a satellite fix, so it cannot see the sky (indoors, in a cabin or under metal). Put it where it can see the open sky.`;
-  if (lately(g.cellAt) && !(g.fixAt > g.cellAt)) return `${head}: it is reporting from cell towers only, with no GPS signal. Put it where it can see the open sky.`;
+  if (lately(g.cellAt) && !(g.fixAt > g.cellAt)) {
+    const rough = roughOf(d);
+    const fresh = rough && now - +new Date(rough.t) < 30 * 60000;
+    const extra = fresh ? ` The orange circle on the map is its rough position from those towers: within ${fmtAcc(rough.accM)}, ${ago(rough.t)}.`
+      : cellOn ? ' Its rough position from the towers will show on the map shortly.'
+      : ' With a Google key (GOOGLE_MAPS_API_KEY) Vigilode shows its rough position from the towers.';
+    return `${head}: it is reporting from cell towers only, with no GPS signal.${extra} For an exact position, put it where it can see the open sky.`;
+  }
   return `${head}, though it is connected: it checks in every few minutes but sends no GPS. It sends its position only while it moves, so it is most likely standing still. Move it${has365 ? ', or text STATICREP,1# (below) so it also reports while parked' : ''}.`;
 }
 
@@ -129,6 +140,12 @@ export default function TrackerPage({ params }) {
       { lat: trip.from?.lat, lon: trip.from?.lon, radius: trip.from?.radiusM, color: '#1d5fa6', label: `From: ${trip.fromName}`, showLabel: true },
       { lat: trip.to?.lat, lon: trip.to?.lon, radius: trip.to?.radiusM, color: '#1c7a4c', label: `To: ${trip.toName}`, showLabel: true },
     ].filter((c) => c.lat != null) : [];
+    const rough = roughOf(d);
+    if (rough) {
+      const how = rough.via === 'wifi' ? 'Wi-Fi and phone towers' : 'phone towers';
+      circles.push({ lat: rough.lat, lon: rough.lon, radius: Math.max(150, rough.accM || 500), color: '#d9630c', dashed: true, fill: 0.1, label: `Rough position from ${how}: within ${fmtAcc(rough.accM)} · ${ago(rough.t)}` });
+      markers.push({ id: 'rough', lat: rough.lat, lon: rough.lon, color: '#d9630c', size: 18, z: 850, label: `About here (from ${how}) · ${ago(rough.t)}`, showLabel: true });
+    }
     return { markers, lines, circles };
   }, [d, data, trip, stops]);
 
@@ -150,7 +167,8 @@ export default function TrackerPage({ params }) {
   const low = d.battery != null && d.battery < 25;
   const stale = !d.lastSeenAt || Date.now() - +new Date(d.lastSeenAt) > 15 * 60000;
   const has365 = d.protocol === 'topin' || (!d.protocol && /G50/i.test(d.model || ''));
-  const why = gpsWhy(d, Date.now(), has365);
+  const why = gpsWhy(d, Date.now(), has365, !!data.cellFix?.on);
+  const rough = roughOf(d);
   return (
     <main className="page">
       <p className="no-print" style={{ marginBottom: 6 }}><Link href="/admin/trackers" className="small muted"><ArrowLeft size={13} style={{ verticalAlign: -2 }} /> All trackers</Link></p>
@@ -173,7 +191,7 @@ export default function TrackerPage({ params }) {
         <Stat kind={low ? 'red' : 'green'} icon={low ? <BatteryLow size={18} /> : <Battery size={18} />} label="Battery" value={d.battery != null ? d.battery : '—'} unit={d.battery != null ? '%' : ''} foot={d.charging ? 'charging now' : low ? 'charge it before a trip' : 'not charging'} />
         <Stat kind={stale ? 'amber' : 'green'} icon={<Satellite size={18} />} label="Last signal" value={d.lastSeenAt ? ago(d.lastSeenAt) : 'never'} foot={d.connected ? <>connected now · <b>{d.protocol || 'tracker'}</b></> : <>{d.protocol || 'not heard yet'}{d.imei ? <> · IMEI <b className="num">{d.imei}</b></> : null}</>} />
         <Stat icon={<RouteIcon size={18} />} label={`Distance · last ${PERIODS.find(([k]) => k === hours)?.[1]}`} value={data.km} unit="km" foot={<>moving <b>{duration(data.movingMin)}</b> · {data.points} points</>} />
-        <Stat kind={why ? 'amber' : undefined} icon={<Clock3 size={18} />} label="Last position" value={d.lastPos?.t ? ago(d.lastPos.t) : '—'} foot={d.lastPos?.lat != null ? <>{Math.round(d.lastPos.speed || 0)} km/h · <a href={`https://www.google.com/maps?q=${d.lastPos.lat},${d.lastPos.lon}`} target="_blank" rel="noreferrer">open in Google Maps</a></> : 'no GPS position yet'} />
+        <Stat kind={why ? 'amber' : undefined} icon={<Clock3 size={18} />} label="Last position" value={d.lastPos?.t ? ago(d.lastPos.t) : '—'} foot={rough ? <>rough position {ago(rough.t)} · <a href={`https://www.google.com/maps?q=${rough.lat},${rough.lon}`} target="_blank" rel="noreferrer">open in Google Maps</a></> : d.lastPos?.lat != null ? <>{Math.round(d.lastPos.speed || 0)} km/h · <a href={`https://www.google.com/maps?q=${d.lastPos.lat},${d.lastPos.lon}`} target="_blank" rel="noreferrer">open in Google Maps</a></> : 'no GPS position yet'} />
       </div>
       {why ? <div className="banner amber gps-why" style={{ marginBottom: 12 }}>{why}</div> : null}
 
@@ -185,7 +203,7 @@ export default function TrackerPage({ params }) {
           <label className="check small"><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Follow</label>
         </div>
         <div style={{ height: '56vh', minHeight: 360 }} data-testid="tracker-map">
-          <MapView {...mapData} fitKey={`${id}:${hours}:${(data.track || []).length > 1}`} focus={follow && d.lastPos?.lat != null ? { lat: d.lastPos.lat, lon: d.lastPos.lon, key: `${d.lastPos.t}` } : null} style={{ height: '100%' }} />
+          <MapView {...mapData} fitKey={`${id}:${hours}:${(data.track || []).length > 1}`} focus={follow && (rough || d.lastPos?.lat != null) ? { lat: (rough || d.lastPos).lat, lon: (rough || d.lastPos).lon, key: `${(rough || d.lastPos).t}` } : null} style={{ height: '100%' }} />
         </div>
         {!(data.track || []).length ? <p className="small muted" style={{ padding: '10px 14px' }}>No positions in this period. {d.lastPos?.lat != null ? 'The dot is its last known position.' : 'It has not sent a GPS position yet: keep it under open sky.'}</p> : null}
         {stops.length ? (

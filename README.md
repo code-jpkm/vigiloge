@@ -9,6 +9,11 @@ truck be closed at the destination until someone has inspected it and written wh
 It is one program: the screens (Next.js, JavaScript and JSX only), the API, the tracker gateway and the
 watch rules all run from `server.js`, on one MongoDB database.
 
+## What is new in version 5.9
+
+- **Google Maps in every map.** Road, satellite and hybrid (satellite with road names) come from Google when the key `GOOGLE_MAPS_BROWSER_KEY` is set (a key locked to your website, with only the Map Tiles API). In Dark glass the road map is Google's in a dark style. Without the key, or if Google refuses it, the maps stay on OpenStreetMap.
+- **Where a tracker is when its GPS cannot see the sky.** A hidden tracker, or a truck in a shed, still hears phone towers. With `GOOGLE_MAPS_API_KEY` (Geolocation API), Vigilode turns those towers into a rough position and shows it on the tracker's page as an orange circle ("About here · 2 min ago", usually within a few hundred metres to 2 km). It is shown, never judged: alerts still go by GPS. Each set of towers is looked up once and kept, so a parked truck costs one lookup; Rules → Tracker sets a daily limit.
+
 ## What is new in version 5.8.1
 
 - **"Connected, but the position is old" now explains itself.** The tracker page says why: it cannot see the sky (positions without a satellite fix), it is on cell towers only, or it is standing still (this tracker sends GPS only while it moves). New one-tap text command **Report while parked** (`STATICREP,1#`).

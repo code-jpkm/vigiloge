@@ -134,7 +134,8 @@ function onSocket(socket) {
         // 0x10 is a live point, 0x11 one saved while it had no network: only a live one may take the arrival time.
         else if (m.kind === 'position') await ingest({ ...said, kind: 'position', time: m.time, lat: m.lat, lon: m.lon, speed: m.speed, course: m.course, valid: m.valid, alarm: m.alarm, live: !m.offline, offline: !!m.offline });
         // A cell-tower or Wi-Fi report has no GPS point, but it shows the tracker is alive and awake.
-        else if (m.kind !== 'other') await ingest({ ...said, kind: 'status', battery: m.battery, charging: m.charging, alarm: m.alarm, via: m.kind === 'lbs' ? 'cells' : undefined });
+        else if (m.kind === 'lbs') await ingest({ ...said, kind: 'status', battery: m.battery, charging: m.charging, alarm: m.alarm, via: 'cells', cells: m.cells, wifi: m.wifi, radio: m.type >= 0x18 && m.type <= 0x1b ? 'lte' : 'gsm', offline: !!m.offline });
+        else if (m.kind !== 'other') await ingest({ ...said, kind: 'status', battery: m.battery, charging: m.charging, alarm: m.alarm });
       }
     } else if (s.protocol === 'jt808') {
       const { frames, rest } = jt808.splitFrames(s.buf);
