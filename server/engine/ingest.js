@@ -7,6 +7,12 @@ const cache = new Map(); // tracker id -> { id, at }
 const queues = new Map();
 const lastStored = new Map(); // device id -> { t, still }
 const recent = new Map(); // tracker id -> last raw packets (for the connection check screen)
+const seen = new Map(); // device id -> when it last sent a check-in, a GPS fix, a point without a fix, cell towers, a saved point
+
+/** What a tracker has sent lately, so its page can say why the position is old while it is connected. */
+export const gpsSeen = (id) => seen.get(String(id)) || null;
+// A live point more than this far behind our clock has a wrong clock, not a late arrival.
+const CLOCK_SLACK_MS = 10 * 60000;
 
 export const digits = (v) => String(v || '').replace(/\D/g, '');
 
@@ -70,6 +76,14 @@ async function handle(m) {
 
   let pos = null;
   const hasFix = m.kind === 'position' && m.valid !== false && Number.isFinite(m.lat) && Number.isFinite(m.lon) && Math.abs(m.lat) <= 90 && Math.abs(m.lon) <= 180 && !(m.lat === 0 && m.lon === 0);
+  const g = seen.get(String(dev._id)) || {};
+  if (m.kind === 'position') {
+    if (hasFix) g.fixAt = now;
+    else g.noFixAt = now;
+    if (m.offline) g.savedAt = now;
+  } else if (m.via === 'cells') g.cellAt = now;
+  else g.checkAt = now;
+  seen.set(String(dev._id), g);
   if (hasFix) {
     let t = Number(m.time) || now;
     // Trackers send their clock without a time zone. If the clock runs ahead of ours by a round number of
@@ -84,6 +98,13 @@ async function handle(m) {
       }
       t -= off * 60000;
       if (off !== (dev.tzOffsetMin || 0)) set.tzOffsetMin = off;
+    }
+    // A point the tracker marks as live cannot be from hours ago (saved points come marked apart).
+    // When its clock is behind, take the time it arrived, or a moving truck would look "3 h ago".
+    if (m.live && t < now - CLOCK_SLACK_MS) {
+      g.clockMin = Math.round((t - now) / 60000);
+      g.clockAt = now;
+      t = now;
     }
     if (t > now + 180000) t = now;
     if (t > now - 7 * 24 * 3600 * 1000) {

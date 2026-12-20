@@ -9,6 +9,11 @@ truck be closed at the destination until someone has inspected it and written wh
 It is one program: the screens (Next.js, JavaScript and JSX only), the API, the tracker gateway and the
 watch rules all run from `server.js`, on one MongoDB database.
 
+## What is new in version 5.8.1
+
+- **"Connected, but the position is old" now explains itself.** The tracker page says why: it cannot see the sky (positions without a satellite fix), it is on cell towers only, or it is standing still (this tracker sends GPS only while it moves). New one-tap text command **Report while parked** (`STATICREP,1#`).
+- **A tracker whose clock runs behind no longer looks hours old.** A live point takes the time it arrived; points saved while it had no network keep their own time.
+
 ## What is new in version 5.8
 
 - **Load anywhere, go anywhere, like a taxi app.** Step 3 of Loading now has a **From** card and a **To** card. Tap either one to type a place (results appear as you type: saved places first, then mines, yards, plants, towns and landmarks), use **Use where I am**, or tap the map to drop the pin. A dropped pin names itself from the map ("Near …"), and the name can be changed.

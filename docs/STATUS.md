@@ -1,11 +1,16 @@
 # Vigilode: what is built, and what is not
 
-Version 5.8.0 (18 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
+Version 5.8.1 (20 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
 The item-by-item table is in **docs/BLUEPRINT-STATUS.md**: 174 built, 17 ready (the software is built and
 tested with made-up data, and works once your account or device for that service is connected), 0 part-built,
 0 not built, and 7 that need hardware the software cannot replace (Bluetooth tether, unmanned weighbridge,
 3D scanner or LiDAR, material taggant, drones). No software can make theft impossible; this one makes it hard
 to hide.
+
+## Added in version 5.8.1: an old position while the tracker is connected
+- A live point from a 365GPS tracker (type 0x10) whose clock is more than 10 minutes behind takes the time it arrived, so a moving truck is never shown as "3 h ago". Points it saved while it had no network (0x11) keep their own time and never move the last position back.
+- The server remembers what each tracker sent lately (check-in, GPS fix, point without a fix, cell towers, saved point, wrong clock) and the tracker page says in plain words why the position is old while it is connected: no satellite fix (cannot see the sky), cell towers only, or standing still (this tracker sends GPS only while moving). New text command "Report while parked" (`STATICREP,1#`).
+- One new end-to-end check (71 in all).
 
 ## Added in version 5.8: loading place and destination found by search or pinned on the map
 - Loading step 3 has From and To cards and a `PlacePicker` (components/PlacePicker.jsx). It searches as you type (saved places first, then `/api/geocode` near the other end), has "Use where I am", lets you tap the map to drop or move the pin (named by `/api/geocode/reverse`), and has an editable name. Saved destinations are chips, and a preview map shows both ends.

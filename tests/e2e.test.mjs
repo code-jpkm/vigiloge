@@ -1146,6 +1146,38 @@ test('v5.8: a truck can be loaded at any place found by search or pinned on the 
   assert.equal(noName.status, 400, 'a new loading place needs a name');
 });
 
+test('v5.8.1: a tracker whose clock is behind stays current, and its page knows why a position is old', async () => {
+  const IMEI8 = luhnImei('86124567894588');
+  const made = ok(await owner.post('/api/admin/devices', { imei: IMEI8, model: 'G50M-L' }), 'tracker').item;
+  const s = await tracker();
+  s.write(topin.buildLogin(IMEI8));
+  await settle();
+  // Its clock runs 3 hours behind: a live point takes the time it arrived.
+  s.write(topin.buildGps({ time: Date.now() - 3 * 3600e3, lat: A.lat, lon: A.lon, speed: 20, course: 90 }));
+  await settle();
+  let h = ok(await owner.get(`/api/admin/devices/${made._id}/history?hours=2`), 'tracker page');
+  assert.ok(Date.now() - +new Date(h.device.lastPos.t) < 60000, 'a live point from a clock 3 h behind is not shown as 3 h old');
+  assert.ok(h.device.gps.clockMin <= -170 && h.device.gps.clockMin >= -190, `the wrong clock is noted (${h.device.gps.clockMin} min)`);
+  assert.ok(h.track.length >= 1, 'it is on the track');
+  // A point saved while it had no network keeps its own time and does not move the position back.
+  s.write(topin.buildGps({ time: Date.now() - 2 * 3600e3, lat: A.lat + 0.01, lon: A.lon, speed: 0 }, { offline: true }));
+  await settle();
+  h = ok(await owner.get(`/api/admin/devices/${made._id}/history?hours=24`), 'tracker page');
+  assert.ok(Math.abs(h.device.lastPos.lat - A.lat) < 1e-4, 'the last position stays the newest one');
+  assert.ok(h.track.some((p) => Math.abs(p[0] - (A.lat + 0.01)) < 1e-4 && Date.now() - p[2] > 1.9 * 3600e3), 'the saved point is on the track at its own time');
+  assert.ok(h.device.gps.savedAt, 'saved points are noted');
+  // Indoors: a point without a fix, cell towers and a check-in are each noted for the page.
+  s.write(topin.buildGps({ time: Date.now(), lat: A.lat, lon: A.lon, valid: false }));
+  s.write(topin.buildLbs({ cells: [{ lac: 2001, cell: 30021 }], fourG: true }));
+  s.write(topin.buildStatus({ battery: 60, signal: 80 }));
+  await settle();
+  h = ok(await owner.get(`/api/admin/devices/${made._id}/history`), 'tracker page');
+  const g = h.device.gps;
+  assert.ok(g.noFixAt >= g.fixAt && g.cellAt && g.checkAt, `what it sent lately: ${JSON.stringify(g)}`);
+  assert.ok(Date.now() - +new Date(h.device.lastPos.t) < 120000, 'a point without a fix does not move the position');
+  s.destroy();
+});
+
 test('v5.5: the Android app keeps its push address, and one phone alerts one person', async () => {
   const token = 'ExponentPushToken[abcdefghij0123456789]';
   assert.equal((await control.post('/api/push/app', { token: 'not-a-push-address' })).status, 400, 'a wrong address is refused');

@@ -12,7 +12,7 @@ import { polygonCircle } from '../../lib/geo.js';
 import { cleanPlate, isValidPlate } from '../../lib/plates.js';
 import { lineLengthM, simplify, distM } from '../../lib/geo.js';
 import { invalidatePlaces } from '../engine/rules.js';
-import { unknownTrackers, recentPackets, forgetCache, forgetUnknown } from '../engine/ingest.js';
+import { unknownTrackers, recentPackets, forgetCache, forgetUnknown, gpsSeen } from '../engine/ingest.js';
 import { gatewayStatus, trackerConnected } from '../gateway/index.js';
 import { SCENARIOS, simList, startSim, stopSim } from '../engine/simulator.js';
 import { callStatus } from '../voice.js';
@@ -475,7 +475,7 @@ router.get('/devices/:id/history', VIEW, h(async (req, res) => {
   const track = pos.filter((_, i) => i % every === 0 || i === pos.length - 1).map((p) => [p.lat, p.lon, +p.t, Math.round(p.speed || 0)]);
   const g = gatewayStatus();
   res.json({
-    device: { ...d, siteName: site?.name || '', connected: trackerConnected(d.imei, d.altId) },
+    device: { ...d, siteName: site?.name || '', connected: trackerConnected(d.imei, d.altId), gps: gpsSeen(d._id) },
     trip: current, hours, track, points: pos.length, km: +km.toFixed(1), movingMin: Math.round(movingMin),
     trips: trips.map((t) => ({
       _id: t._id, tripNo: t.tripNo, plate: t.plate, status: t.status, fromName: t.fromName, toName: t.toName, materialName: t.materialName,

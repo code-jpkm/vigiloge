@@ -37,6 +37,19 @@ function standings(track) {
   return out;
 }
 
+// Why the position is old while the tracker is still talking to us, from what it sent lately.
+function gpsWhy(d, now, has365) {
+  const heard = d.connected || (d.lastSeenAt && now - +new Date(d.lastSeenAt) < 15 * 60000);
+  const age = d.lastPos?.t ? now - +new Date(d.lastPos.t) : Infinity;
+  if (!d.active || !heard || age < 10 * 60000) return null;
+  const g = d.gps || {};
+  const lately = (at) => at && now - at < 20 * 60000;
+  const head = age === Infinity ? 'No GPS position yet' : `No new position for ${duration(age / 60000)}`;
+  if (lately(g.noFixAt) && !(g.fixAt > g.noFixAt)) return `${head}: it is sending positions without a satellite fix, so it cannot see the sky (indoors, in a cabin or under metal). Put it where it can see the open sky.`;
+  if (lately(g.cellAt) && !(g.fixAt > g.cellAt)) return `${head}: it is reporting from cell towers only, with no GPS signal. Put it where it can see the open sky.`;
+  return `${head}, though it is connected: it checks in every few minutes but sends no GPS. It sends its position only while it moves, so it is most likely standing still. Move it${has365 ? ', or text STATICREP,1# (below) so it also reports while parked' : ''}.`;
+}
+
 function Commands({ d, gateway }) {
   const sim = String(d.simNumber || '').replace(/[^\d+]/g, '');
   const host = gateway?.host;
@@ -44,6 +57,7 @@ function Commands({ d, gateway }) {
     ['Check its settings', 'INFO#', 'It texts back the server, its IMEI, battery and interval.'],
     ['Restart it', 'RESET#', 'Use this when it has gone quiet, for example after an update of Vigilode.'],
     ['Stay awake', 'SENDS,0#', 'It never sleeps, so a parked truck never looks like a dead tracker.'],
+    ['Report while parked', 'STATICREP,1#', 'It sends its position while standing still too, so a parked truck stays on the map and Start works. Uses more battery.'],
     ['Report every 30 seconds', 'TIMER,30,300#', 'How often it sends its position while moving.'],
     host && gateway.port ? ['Point it at Vigilode', `SERVER,${host},${gateway.port}#`, 'Only needed after a factory reset or a new tracker.'] : null,
   ].filter(Boolean);
@@ -136,6 +150,7 @@ export default function TrackerPage({ params }) {
   const low = d.battery != null && d.battery < 25;
   const stale = !d.lastSeenAt || Date.now() - +new Date(d.lastSeenAt) > 15 * 60000;
   const has365 = d.protocol === 'topin' || (!d.protocol && /G50/i.test(d.model || ''));
+  const why = gpsWhy(d, Date.now(), has365);
   return (
     <main className="page">
       <p className="no-print" style={{ marginBottom: 6 }}><Link href="/admin/trackers" className="small muted"><ArrowLeft size={13} style={{ verticalAlign: -2 }} /> All trackers</Link></p>
@@ -158,8 +173,9 @@ export default function TrackerPage({ params }) {
         <Stat kind={low ? 'red' : 'green'} icon={low ? <BatteryLow size={18} /> : <Battery size={18} />} label="Battery" value={d.battery != null ? d.battery : '—'} unit={d.battery != null ? '%' : ''} foot={d.charging ? 'charging now' : low ? 'charge it before a trip' : 'not charging'} />
         <Stat kind={stale ? 'amber' : 'green'} icon={<Satellite size={18} />} label="Last signal" value={d.lastSeenAt ? ago(d.lastSeenAt) : 'never'} foot={d.connected ? <>connected now · <b>{d.protocol || 'tracker'}</b></> : <>{d.protocol || 'not heard yet'}{d.imei ? <> · IMEI <b className="num">{d.imei}</b></> : null}</>} />
         <Stat icon={<RouteIcon size={18} />} label={`Distance · last ${PERIODS.find(([k]) => k === hours)?.[1]}`} value={data.km} unit="km" foot={<>moving <b>{duration(data.movingMin)}</b> · {data.points} points</>} />
-        <Stat icon={<Clock3 size={18} />} label="Last position" value={d.lastPos?.t ? ago(d.lastPos.t) : '—'} foot={d.lastPos?.lat != null ? <>{Math.round(d.lastPos.speed || 0)} km/h · <a href={`https://www.google.com/maps?q=${d.lastPos.lat},${d.lastPos.lon}`} target="_blank" rel="noreferrer">open in Google Maps</a></> : 'no GPS position yet'} />
+        <Stat kind={why ? 'amber' : undefined} icon={<Clock3 size={18} />} label="Last position" value={d.lastPos?.t ? ago(d.lastPos.t) : '—'} foot={d.lastPos?.lat != null ? <>{Math.round(d.lastPos.speed || 0)} km/h · <a href={`https://www.google.com/maps?q=${d.lastPos.lat},${d.lastPos.lon}`} target="_blank" rel="noreferrer">open in Google Maps</a></> : 'no GPS position yet'} />
       </div>
+      {why ? <div className="banner amber gps-why" style={{ marginBottom: 12 }}>{why}</div> : null}
 
       <div className="card" style={{ padding: 0, marginBottom: 12, overflow: 'hidden' }}>
         <div className="row map-head" style={{ padding: '12px 14px' }}>
