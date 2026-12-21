@@ -1,11 +1,17 @@
 # Vigilode: what is built, and what is not
 
-Version 5.9.0 (20 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
+Version 5.9.1 (21 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
 The item-by-item table is in **docs/BLUEPRINT-STATUS.md**: 174 built, 17 ready (the software is built and
 tested with made-up data, and works once your account or device for that service is connected), 0 part-built,
 0 not built, and 7 that need hardware the software cannot replace (Bluetooth tether, unmanned weighbridge,
 3D scanner or LiDAR, material taggant, drones). No software can make theft impossible; this one makes it hard
 to hide.
+
+## Added in version 5.9.1: the Google look, with names, on every signed-in map
+- `lib/googleTiles.js` holds the Map Tiles helpers shared by both maps: one session per style (kept per browser tab in sessionStorage, language en-US, region IN), the tile address, and the copyright line from the viewport call. Styles: roadmap; satellite + `layerRoadmap` (photo with names); satellite alone (3D "Satellite" only); terrain + `layerRoadmap`.
+- **MapView** (control room, tracker, trip, loading, places, reports): with a working key the menu reads Map / Satellite / Terrain and all three are Google's, with names. The dark custom style of 5.9.0 is removed (Google's own look in both themes). The saved choice moved to `vgl_layer2`, so each browser starts on Map once. Without a key, or after Google refuses it, the menu is Map / Satellite / Hybrid on the free maps as before.
+- **Map3D** (bird's-eye): a Google raster under the zones replaces the Esri photo and OpenStreetMap: Satellite + names, Satellite (bare photo) and Map. A refused session, or six tile errors before any tile loads, goes back to the free pictures for that tab. "Google Maps · …" credit beside the scale bar.
+- The public police watch link and the wall screen have no signed-in settings, so they keep the free maps. No server change; 72 checks pass.
 
 ## Added in version 5.9: Google Maps, and a rough position from phone towers
 - **Google map pictures** in every map (components/MapView.jsx) through the official Map Tiles API: a session per style (road, satellite, hybrid = satellite with road labels; the road map in Dark glass uses a dark Google style), tiles from tile.googleapis.com, and the copyright line from the viewport call, shown as "Google Maps · Map data ©…" in the corner. The key comes from `GOOGLE_MAPS_BROWSER_KEY` through the signed-in settings (`config.googleMapsKey`); it is never the server key. If Google refuses the key or the tiles, the map goes back to OpenStreetMap and Esri for that page. The police watch link and the bird's-eye 3D view keep the free maps.

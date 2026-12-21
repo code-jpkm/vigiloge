@@ -9,6 +9,11 @@ truck be closed at the destination until someone has inspected it and written wh
 It is one program: the screens (Next.js, JavaScript and JSX only), the API, the tracker gateway and the
 watch rules all run from `server.js`, on one MongoDB database.
 
+## What is new in version 5.9.1
+
+- **The maps now look like Google Maps, with place names.** The control room, the tracker and trip pages, the loading map and the bird's-eye 3D view all draw Google's own pictures when `GOOGLE_MAPS_BROWSER_KEY` is set. The choices are **Map** (Google's road map), **Satellite** (the photo with road and place names) and **Terrain** (hills, with names). Every map starts on Map once after this update. The dark Google style is gone, so Dark glass shows Google's normal map, where names are easy to read.
+- **Bird's-eye 3D uses Google too:** Satellite + names, Satellite (bare photo) and Map, with Google's credit beside the scale bar. Without the key, or if Google refuses it, every map stays on the free maps as before.
+
 ## What is new in version 5.9
 
 - **Google Maps in every map.** Road, satellite and hybrid (satellite with road names) come from Google when the key `GOOGLE_MAPS_BROWSER_KEY` is set (a key locked to your website, with only the Map Tiles API). In Dark glass the road map is Google's in a dark style. Without the key, or if Google refuses it, the maps stay on OpenStreetMap.

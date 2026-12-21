@@ -8,6 +8,7 @@ import { truckSvg, TRUCK_COLOR } from '@/lib/truckIcon';
 import { useEffect, useRef, useState } from 'react';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useMe } from './api';
+import { googleSession, googleTileUrl, googleCopyright, googleRefused, markGoogleRefused } from '@/lib/googleTiles';
 // The dark glass look wants a warm charcoal night instead of navy.
 const GLASS = () => typeof document !== 'undefined' && document.documentElement.classList.contains('glass');
 
@@ -88,12 +89,59 @@ export default function Map3D({ sites = [], zones = [], routes = [], trucks = []
   props.current = { sites, zones, routes, trucks, patrols, flows, trails, pins };
   const view = useRef({ base, threeD });
   view.current = { base, threeD };
+  const gkey = me?.config?.googleMapsKey || '';
+  const gkeyRef = useRef(gkey);
+  gkeyRef.current = gkey;
+  const gOn = useRef('');
+  const gTimer = useRef(null);
+  const [gWords, setGWords] = useState('');
+  const [gShown, setGShown] = useState(false);
+  const gCtl = useRef(null);
+
+  // Google's copyright words for what is on screen (Google's rules), shown in the corner.
+  const googleWords = () => {
+    clearTimeout(gTimer.current);
+    gTimer.current = setTimeout(async () => {
+      const m = map.current;
+      const session = gOn.current;
+      if (!m || !session) return;
+      const b = m.getBounds();
+      try { setGWords(await googleCopyright(gkeyRef.current, session, { north: b.getNorth(), south: b.getSouth(), east: b.getEast(), west: b.getWest() }, m.getZoom() + 1)); } catch { /* keep */ }
+    }, 600);
+  };
+
+  // With a Google key: Google satellite with road and place names (or the Google road map), drawn under
+  // the places and trucks. If Google refuses, back to the free satellite pictures.
+  const applyGoogle = (b) => {
+    const m = map.current;
+    const key = gkeyRef.current;
+    // Map = Google road map; Satellite + names = Google satellite with names; Satellite = the bare photo.
+    const kind = b === 'streets' ? 'roadmap' : b === 'satellite' ? 'satplain' : 'satellite';
+    const vis = (id, on) => { try { if (m.getLayer(id)) m.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'); } catch { /* not ready */ } };
+    googleSession(key, kind).then((sess) => {
+      if (!map.current || view.current.base !== b) return;
+      const id = `g-${kind}`;
+      if (!m.getSource(id)) {
+        m.addSource(id, { type: 'raster', tiles: [googleTileUrl(key, sess.session)], tileSize: 256, maxzoom: kind === 'roadmap' ? 20 : 19 });
+        m.addLayer({ id, type: 'raster', source: id }, 'zones-floor');
+      }
+      for (const l of ['osm', 'sat', 'roads', 'labels']) vis(l, false);
+      for (const k of ['roadmap', 'satellite', 'satplain']) vis(`g-${k}`, k === kind);
+      gOn.current = sess.session;
+      setGShown(true);
+      googleWords();
+    }).catch(() => { markGoogleRefused(); gOn.current = ''; setGShown(false); setGWords(''); applyBase(); });
+  };
 
   const applyBase = () => {
     const m = map.current;
     if (!m || !ready.current) return;
     const b = view.current.base;
-    const vis = (id, on) => { try { m.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'); } catch { /* not ready */ } };
+    if (gkeyRef.current && !googleRefused()) { applyGoogle(b); return; }
+    const vis = (id, on) => { try { if (m.getLayer(id)) m.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'); } catch { /* not ready */ } };
+    for (const k of ['roadmap', 'satellite', 'satplain']) vis(`g-${k}`, false);
+    gOn.current = '';
+    setGShown(false);
     vis('osm', b === 'streets');
     vis('sat', b !== 'streets');
     vis('roads', b === 'hybrid');
@@ -179,6 +227,8 @@ export default function Map3D({ sites = [], zones = [], routes = [], trucks = []
       map.current = m;
       m.addControl(new ml.NavigationControl({ visualizePitch: true }), 'bottom-right');
       m.addControl(new ml.ScaleControl({ unit: 'metric' }), 'bottom-left');
+      // Google's credit sits with the scale bar, above the page's own buttons.
+      m.addControl({ onAdd: () => { const d = document.createElement('div'); d.className = 'maplibregl-ctrl g3d-attr'; d.style.display = 'none'; gCtl.current = d; return d; }, onRemove: () => { gCtl.current?.remove(); gCtl.current = null; } }, 'bottom-left');
       m.addControl(new ml.AttributionControl({ compact: true }), 'bottom-left');
       setTimeout(() => el.current?.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'), 50);
       if (fitWanted.current != null) fitNow();
@@ -187,6 +237,10 @@ export default function Map3D({ sites = [], zones = [], routes = [], trucks = []
       m.on('sourcedata', (e) => { if (e.sourceId === 'dem' && e.isSourceLoaded) demGood++; });
       // Hills are a nice extra: if their pictures cannot be fetched, carry on flat instead of failing again and again.
       m.on('error', (e) => { if (e?.sourceId === 'dem' && !demGood && ++demBad >= 3 && !demOff.current) { demOff.current = true; try { m.setTerrain(null); } catch { /* ignore */ } } });
+      let gBad = 0, gGood = 0;
+      m.on('sourcedata', (e) => { if (/^g-/.test(e.sourceId || '') && e.isSourceLoaded) gGood++; });
+      m.on('error', (e) => { if (/^g-/.test(e?.sourceId || '') && !gGood && ++gBad >= 6 && !googleRefused()) { markGoogleRefused(); applyBase(); } });
+      m.on('moveend', () => { if (gOn.current) googleWords(); });
       m.on('error', (e) => { if (e?.sourceId === 'sat' || e?.sourceId === 'osm' || /tile|fetch|Failed/i.test(String(e?.error?.message || ''))) { bad++; if (bad > 8 && !good) setTilesBad(true); } });
       m.on('sourcedata', (e) => { if (e.sourceId === 'sat' && e.isSourceLoaded) { good++; setTilesBad(false); } });
       // The style is ready as soon as its sources exist; tiles may still be loading (or failing, offline).
@@ -214,6 +268,7 @@ export default function Map3D({ sites = [], zones = [], routes = [], trucks = []
     return () => {
       dead = true;
       clearInterval(dashTimer);
+      clearTimeout(gTimer.current);
       for (const mk of marks.current.values()) mk.marker.remove();
       marks.current.clear();
       map.current?.remove();
@@ -228,9 +283,16 @@ export default function Map3D({ sites = [], zones = [], routes = [], trucks = []
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(drawTags, [trucks, patrols, sites, flows, pins]);
 
+  useEffect(() => {
+    const d = gCtl.current;
+    if (!d) return;
+    d.style.display = gShown ? '' : 'none';
+    d.textContent = `Google Maps${gWords ? ` · ${gWords}` : ''}`;
+  }, [gShown, gWords]);
+
   // ---- picture: satellite with names, satellite only, or street map ----
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(applyBase, [base]);
+  useEffect(applyBase, [base, gkey]);
 
   // ---- 3D on or off ----
   // eslint-disable-next-line react-hooks/exhaustive-deps

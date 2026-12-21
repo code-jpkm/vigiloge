@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Layers, Maximize2, Minimize2, LocateFixed } from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
 import { useMe } from './api';
+import { googleSession, googleTileUrl, googleCopyright, googleRefused, markGoogleRefused, escapeHtml } from '@/lib/googleTiles';
 
 const INDIA = [22.9, 87.5];
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
@@ -21,49 +22,9 @@ const BASES = {
   satellite: { label: 'Satellite' },
   hybrid: { label: 'Hybrid' },
 };
-// Google map pictures through the official Map Tiles API: one session per map style (Google keeps it two
-// weeks; it is kept for this browser tab), tiles from tile.googleapis.com, and the copyright line Google
-// gives for what is on screen. Used when the server hands out a browser key (GOOGLE_MAPS_BROWSER_KEY);
-// if Google refuses, the map quietly goes back to OpenStreetMap and Esri.
-const GTILE = 'https://tile.googleapis.com';
-const GKIND = { streets: { mapType: 'roadmap' }, satellite: { mapType: 'satellite' }, hybrid: { mapType: 'satellite', layerTypes: ['layerRoadmap'] } };
-const GDARK = [
-  { elementType: 'geometry', stylers: [{ color: '#1f2630' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#1f2630' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#9aa4b2' }] },
-  { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#4a5566' }] },
-  { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#252e3a' }] },
-  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#1d3027' }] },
-  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#343e4c' }] },
-  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#202833' }] },
-  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#6b5a3e' }] },
-  { featureType: 'road.highway', elementType: 'labels.text.fill', stylers: [{ color: '#e0c58f' }] },
-  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#2b3442' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#14202e' }] },
-  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#516277' }] },
-];
-const gMemo = {};
-let gBroken = false;
-async function googleSession(key, kind, dark) {
-  const id = `vgl_gs_${kind}${dark ? '_dark' : ''}_${key.slice(-8)}`;
-  const now = Date.now() / 1000;
-  let hit = gMemo[id];
-  if (!hit) { try { hit = JSON.parse(window.sessionStorage.getItem(id) || 'null'); } catch { hit = null; } }
-  if (hit?.session && Number(hit.expiry) - 3600 > now) return (gMemo[id] = hit);
-  const make = async (extra) => {
-    const res = await fetch(`${GTILE}/v1/createSession?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...GKIND[kind], language: 'en-US', region: 'IN', ...extra }) });
-    if (!res.ok) throw new Error(`Google map session ${res.status}`);
-    return res.json();
-  };
-  let s;
-  try { s = await make(dark ? { styles: GDARK } : {}); } catch (e) { if (!dark) throw e; s = await make({}); }
-  if (!s?.session) throw new Error('Google map session missing');
-  hit = { session: s.session, expiry: Number(s.expiry) || now + 86400 };
-  gMemo[id] = hit;
-  try { window.sessionStorage.setItem(id, JSON.stringify(hit)); } catch { /* storage off */ }
-  return hit;
-}
-const escapeHtml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// With Google on, the three choices are Google's road map, satellite with names, and terrain with names.
+const GOOGLE_OF = { streets: 'roadmap', satellite: 'satellite', hybrid: 'terrain' };
+const GOOGLE_LABEL = { streets: 'Map', satellite: 'Satellite', hybrid: 'Terrain' };
 const handle = (Lf, color, size = 16, cls = '') => Lf.divIcon({ className: '', iconSize: [size, size], iconAnchor: [size / 2, size / 2], html: `<div class="edit-handle ${cls}" style="width:${size}px;height:${size}px;border-color:${color}"></div>` });
 const eastOf = (lat, lon, m) => [lat, lon + m / (111320 * Math.cos((lat * Math.PI) / 180))];
 
@@ -209,18 +170,16 @@ export default function MapView({ markers = [], circles = [], lines = [], polygo
     gAttr.current.text = text;
     if (text) ctl.addAttribution(text);
   };
-  const googleCopyright = () => {
+  const copyrightLater = () => {
     clearTimeout(gAttr.current.timer);
     gAttr.current.timer = setTimeout(async () => {
       const m = map.current;
       const session = gAttr.current.session;
       if (!m || !session || !gAttr.current.on) return;
       const b = m.getBounds();
-      const c = (v, lim) => Math.max(-lim + 1e-6, Math.min(lim - 1e-6, v)).toFixed(6);
-      const q = new URLSearchParams({ session, key: gkey, zoom: String(Math.round(m.getZoom())), north: c(b.getNorth(), 90), south: c(b.getSouth(), 90), east: c(b.getEast(), 180), west: c(b.getWest(), 180) });
       try {
-        const j = await fetch(`${GTILE}/tile/v1/viewport?${q}`).then((r) => r.json());
-        if (gAttr.current.on && gAttr.current.session === session) setGoogleText(`Google Maps${j?.copyright ? ` &middot; ${escapeHtml(j.copyright)}` : ''}`);
+        const words = await googleCopyright(gkey, session, { north: b.getNorth(), south: b.getSouth(), east: b.getEast(), west: b.getWest() }, m.getZoom());
+        if (gAttr.current.on && gAttr.current.session === session) setGoogleText(`Google Maps${words ? ` &middot; ${escapeHtml(words)}` : ''}`);
       } catch { /* keep the words already shown */ }
     }, 600);
   };
@@ -240,23 +199,22 @@ export default function MapView({ markers = [], circles = [], lines = [], polygo
       t.on('tileerror', () => { bad++; if (bad >= 6 && !good && note.current) note.current.style.display = 'block'; });
       return t;
     };
-    if (gkey && !gBroken && GKIND[name]) {
-      const dark = name === 'streets' && document.documentElement.classList.contains('glass');
-      googleSession(gkey, name, dark).then((sess) => {
+    if (gkey && !googleRefused() && GOOGLE_OF[name]) {
+      googleSession(gkey, GOOGLE_OF[name]).then((sess) => {
         if (seq !== baseSeq.current || !map.current) return;
         clear();
-        const t = make(`${GTILE}/v1/2dtiles/{z}/{x}/{y}?session=${encodeURIComponent(sess.session)}&key=${encodeURIComponent(gkey)}`, '', { maxZoom: 20, maxNativeZoom: name === 'streets' ? 20 : 19 });
+        const t = make(googleTileUrl(gkey, sess.session), '', { maxZoom: 20, maxNativeZoom: name === 'streets' ? 20 : 19 });
         // A key that Google refuses for tiles (wrong website on the key, API switched off): back to the free maps.
         let good = 0, bad = 0;
         t.on('tileload', () => { good++; });
-        t.on('tileerror', () => { bad++; if (bad >= 6 && !good) { gBroken = true; if (seq === baseSeq.current) setBase(layerRef.current); } });
+        t.on('tileerror', () => { bad++; if (bad >= 6 && !good) { markGoogleRefused(); if (seq === baseSeq.current) setBase(layerRef.current); } });
         base.current = { 0: t };
         t.addTo(map.current).bringToBack();
         gAttr.current.on = true;
         gAttr.current.session = sess.session;
         setGoogleText('Google Maps');
-        googleCopyright();
-      }).catch(() => { gBroken = true; if (seq === baseSeq.current) setBase(name); });
+        copyrightLater();
+      }).catch(() => { markGoogleRefused(); if (seq === baseSeq.current) setBase(name); });
       return;
     }
     clear();
@@ -271,7 +229,7 @@ export default function MapView({ markers = [], circles = [], lines = [], polygo
   };
   const setBaseRef = useRef(setBase);
   setBaseRef.current = setBase;
-  googleCopyrightRef.current = googleCopyright;
+  googleCopyrightRef.current = copyrightLater;
   // The Google key arrives with the signed-in settings, which may come after the map was made.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (map.current) setBase(layerRef.current); }, [gkey]);
@@ -285,7 +243,7 @@ export default function MapView({ markers = [], circles = [], lines = [], polygo
       L.current = Lf;
       map.current = Lf.map(el.current, { center: center || INDIA, zoom, zoomControl: true, attributionControl: true });
       let saved = 'streets';
-      try { saved = window.localStorage.getItem('vgl_layer') || 'streets'; } catch { /* storage off */ }
+      try { saved = window.localStorage.getItem('vgl_layer2') || 'streets'; } catch { /* storage off */ }
       if (!BASES[saved]) saved = 'streets';
       setLayer(saved);
       setBase(saved);
@@ -299,18 +257,8 @@ export default function MapView({ markers = [], circles = [], lines = [], polygo
     })();
     const onFs = () => { setFull(!!document.fullscreenElement); setTimeout(() => map.current?.invalidateSize(), 200); };
     document.addEventListener('fullscreenchange', onFs);
-    // Dark glass on or off: the Google street map has its own dark style, so it is fetched again.
-    let wasDark = document.documentElement.classList.contains('glass');
-    const theme = new MutationObserver(() => {
-      const dark = document.documentElement.classList.contains('glass');
-      if (dark === wasDark) return;
-      wasDark = dark;
-      if (gAttr.current.on && layerRef.current === 'streets') setBaseRef.current('streets');
-    });
-    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     return () => {
       dead = true;
-      theme.disconnect();
       clearTimeout(gAttr.current.timer);
       document.removeEventListener('fullscreenchange', onFs);
       // Stop any moving animation first: removing a map mid-zoom leaves Leaflet calling into a dead map.
@@ -335,7 +283,7 @@ export default function MapView({ markers = [], circles = [], lines = [], polygo
     setLayer(name);
     setMenu(false);
     setBase(name);
-    try { window.localStorage.setItem('vgl_layer', name); } catch { /* storage off */ }
+    try { window.localStorage.setItem('vgl_layer2', name); } catch { /* storage off */ }
   };
   const fullscreen = () => {
     const p = document.fullscreenElement ? document.exitFullscreen?.() : box.current?.requestFullscreen?.();
@@ -356,7 +304,7 @@ export default function MapView({ markers = [], circles = [], lines = [], polygo
         <div className="map-tools">
           <div className="map-layers">
             <button type="button" title="Map style" aria-label="Map style" onClick={() => setMenu((v) => !v)} className={menu ? 'on' : ''}><Layers size={16} /><span>{BASES[layer].label}</span></button>
-            {menu ? <div className="map-menu">{Object.entries(BASES).map(([k, v]) => <button key={k} type="button" className={layer === k ? 'on' : ''} onClick={() => pick(k)} data-testid={`layer-${k}`}><i className={`sw ${k}`} />{v.label}</button>)}</div> : null}
+            {menu ? <div className="map-menu">{Object.entries(BASES).map(([k, v]) => <button key={k} type="button" className={layer === k ? 'on' : ''} onClick={() => pick(k)} data-testid={`layer-${k}`}><i className={`sw ${k}`} />{gkey && !googleRefused() ? GOOGLE_LABEL[k] : v.label}</button>)}</div> : null}
           </div>
           <button type="button" title={full ? 'Leave full screen' : 'Full screen'} aria-label="Full screen" onClick={fullscreen}>{full ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
           <button type="button" title="Show where I am" aria-label="Show where I am" onClick={locate}><LocateFixed size={16} /></button>

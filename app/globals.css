@@ -1473,3 +1473,4 @@ html.glass .pp-item:hover { background: rgba(255, 255, 255, 0.05); }
 .pp-map { height: 300px; border-radius: 16px; overflow: hidden; border: 1px solid var(--line); }
 @media (max-width: 640px) { .pp-map { height: 250px; } }
 .pp-search input::-webkit-search-cancel-button, .pp-search input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
+.map3d .g3d-attr { clear: both; font: 500 0.68rem var(--font, sans-serif); color: rgba(255, 255, 255, 0.88); background: rgba(20, 22, 26, 0.6); padding: 2px 7px; border-radius: 6px; pointer-events: none; }
