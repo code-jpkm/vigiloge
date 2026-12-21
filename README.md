@@ -9,6 +9,11 @@ truck be closed at the destination until someone has inspected it and written wh
 It is one program: the screens (Next.js, JavaScript and JSX only), the API, the tracker gateway and the
 watch rules all run from `server.js`, on one MongoDB database.
 
+## What is new in version 5.9.2
+
+- **Delete a tracker, and add it back with one tap.** On the Trackers screen each tracker card has a bin button (in the List view, a **Delete** button), and the tracker's own page has **Delete** too. A tracker on a trip cannot be deleted until its trip ends or is cancelled. A deleted tracker goes off the list but keeps its trips and history; it waits under **Deleted trackers**, where **Add back** returns it with the same code and SIM number. If a deleted tracker reports again, it shows under "New trackers heard" as "deleted VG-…" with **Add back** beside it. Typing its IMEI under "+ Add tracker" also brings it back.
+- **New trackers always get a free code.** After the data was cleared, numbering starts again from VG-0001 and skips codes already in use, so two trackers can never get the same code.
+
 ## What is new in version 5.9.1
 
 - **The maps now look like Google Maps, with place names.** The control room, the tracker and trip pages, the loading map and the bird's-eye 3D view all draw Google's own pictures when `GOOGLE_MAPS_BROWSER_KEY` is set. The choices are **Map** (Google's road map), **Satellite** (the photo with road and place names) and **Terrain** (hills, with names). Every map starts on Map once after this update. The dark Google style is gone, so Dark glass shows Google's normal map, where names are easy to read.

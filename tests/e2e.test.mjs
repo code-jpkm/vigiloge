@@ -1270,6 +1270,51 @@ test('v5.9: Google map pictures, and a rough position from phone towers when the
   s.destroy();
 });
 
+test('v5.9.2: delete a tracker and add it back with one tap; codes skip the ones in use after a clean-out', async () => {
+  const IMEI9 = luhnImei('86124567894612');
+  const made = ok(await owner.post('/api/admin/devices', { imei: IMEI9, model: 'G50M-L', simNumber: '9000000099' }), 'tracker').item;
+  ok(await owner.del(`/api/admin/devices/${made._id}`, {}), 'delete');
+  let list = ok(await owner.get('/api/admin/devices'), 'trackers');
+  assert.ok(!list.items.some((x) => x._id === made._id), 'off the list');
+  const gone = list.removed.find((x) => x._id === made._id);
+  assert.ok(gone, 'under deleted trackers');
+  assert.equal(gone.code, made.code);
+  assert.equal(gone.simNumber, '9000000099');
+  assert.ok(gone.removedAt, 'with the time it was deleted');
+
+  // It reports again: the heard list says which deleted tracker it is.
+  const s = await tracker();
+  s.write(topin.buildLogin(IMEI9));
+  await settle();
+  list = ok(await owner.get('/api/admin/devices'), 'trackers');
+  assert.equal(list.unknown.find((u) => u.key === IMEI9)?.was?.code, made.code, 'heard, and known as the deleted one');
+
+  assert.equal((await control.post(`/api/admin/devices/${made._id}/back`, {})).status, 403, 'the control room cannot add it back');
+  const back = ok(await owner.post(`/api/admin/devices/${made._id}/back`, {}), 'add back');
+  assert.equal(back.back, true);
+  assert.equal(back.item.code, made.code, 'the same code');
+  assert.equal(back.item.active, true);
+  assert.equal(back.item.status, 'FREE');
+  assert.equal(back.item.simNumber, '9000000099', 'its SIM number kept');
+  assert.equal((await owner.post(`/api/admin/devices/${made._id}/back`, {})).status, 409, 'added back once only');
+  list = ok(await owner.get('/api/admin/devices'), 'trackers');
+  assert.ok(list.items.some((x) => x._id === made._id), 'on the list again');
+  assert.ok(!list.removed.some((x) => x._id === made._id), 'off the deleted list');
+  assert.ok(!list.unknown.some((u) => u.key === IMEI9), 'off the heard list');
+  const h = ok(await owner.get(`/api/admin/devices/${made._id}/history`), 'tracker page');
+  assert.deepEqual(h.custody.slice(0, 2).map((c) => c.action), ['ADDED_BACK', 'REMOVED']);
+
+  // After the data is cleared the code counter starts again: codes in use, live or deleted, are skipped.
+  ok(await owner.del(`/api/admin/devices/${made._id}`, {}), 'delete again');
+  const all = (await db.collection('devices').find({}, { projection: { code: 1 } }).toArray()).map((d) => d.code);
+  await db.collection('counters').updateOne({ key: 'device' }, { $set: { seq: 0 } });
+  const fresh = ok(await owner.post('/api/admin/devices', { imei: luhnImei('86124567894620') }), 'a new tracker after the counter went back').item;
+  assert.ok(!all.includes(fresh.code), `a free code, not a second ${fresh.code}`);
+  assert.match(fresh.code, /^VG-\d{4}$/);
+  ok(await owner.post(`/api/admin/devices/${made._id}/back`, {}), 'and back again');
+  s.destroy();
+});
+
 test('v5.5: the Android app keeps its push address, and one phone alerts one person', async () => {
   const token = 'ExponentPushToken[abcdefghij0123456789]';
   assert.equal((await control.post('/api/push/app', { token: 'not-a-push-address' })).status, 400, 'a wrong address is refused');

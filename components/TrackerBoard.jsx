@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { DndContext, DragOverlay, PointerSensor, TouchSensor, KeyboardSensor, pointerWithin, rectIntersection, useDraggable, useDroppable, useSensor, useSensors } from '@dnd-kit/core';
-import { BatteryLow, GripVertical, MapPin, Satellite } from 'lucide-react';
+import { BatteryLow, GripVertical, MapPin, Satellite, Trash2 } from 'lucide-react';
 import { api } from './api';
 import { Plate } from './ui';
 import { toast, ask, confirmAsk } from './Toaster';
@@ -21,7 +21,7 @@ const COLS = [
 ];
 const ACTION_FOR = { RETURNING: 'SENT_BACK', CHARGING: 'CHARGING', FAULTY: 'REPAIR', LOST: 'LOST' };
 
-function Tracker({ d, siteName, can, overlay }) {
+function Tracker({ d, siteName, can, overlay, onDelete }) {
   const drag = can && d.status !== 'ON_TRIP';
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: d._id, disabled: !drag });
   const stale = d.lastSeenAt && Date.now() - +new Date(d.lastSeenAt) > 15 * 60000;
@@ -34,10 +34,13 @@ function Tracker({ d, siteName, can, overlay }) {
         {d.battery != null ? <small className={`num ${d.battery < 25 ? 'red' : ''}`}>{d.battery < 25 ? <BatteryLow size={13} style={{ verticalAlign: -2 }} /> : null}{d.battery}%</small> : null}
       </div>
       {d.trip ? <div className="row gap-s" style={{ marginTop: 5 }}><Plate value={d.trip.plate} /><small className="muted">{d.trip.tripNo}</small></div> : null}
-      <small className="muted" style={{ display: 'block', marginTop: 4 }}>
-        {siteName ? <><MapPin size={11} style={{ verticalAlign: -1 }} /> {siteName} · </> : null}
-        <span style={{ color: stale && d.status === 'ON_TRIP' ? 'var(--red)' : undefined }}>{d.lastSeenAt ? `heard ${ago(d.lastSeenAt)}` : 'never heard'}</span>
-      </small>
+      <div className="tfoot">
+        <small className="muted">
+          {siteName ? <><MapPin size={11} style={{ verticalAlign: -1 }} /> {siteName} · </> : null}
+          <span style={{ color: stale && d.status === 'ON_TRIP' ? 'var(--red)' : undefined }}>{d.lastSeenAt ? `heard ${ago(d.lastSeenAt)}` : 'never heard'}</span>
+        </small>
+        {onDelete && !overlay && d.status !== 'ON_TRIP' ? <button type="button" className="tdel" title={`Delete ${d.code}`} aria-label={`Delete ${d.code}`} onClick={() => onDelete(d)} data-testid={`tdel-${d.code}`}><Trash2 size={14} /></button> : null}
+      </div>
     </div>
   );
 }
@@ -47,7 +50,7 @@ function Drop({ id, className, children, data }) {
   return <div ref={setNodeRef} className={`${className}${isOver ? ' over' : ''}`} data-drop={id}>{children}</div>;
 }
 
-export default function TrackerBoard({ items, sites, can, onChanged }) {
+export default function TrackerBoard({ items, sites, can, onChanged, onDelete }) {
   const [active, setActive] = useState(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -124,12 +127,12 @@ export default function TrackerBoard({ items, sites, can, onChanged }) {
                   {sites.map((s) => (
                     <Drop key={s._id} id={`site:${s._id}`} className="tsite">
                       <div className="tsite-h"><MapPin size={13} /><b>{s.name}</b><small>{ready.g.get(s._id)?.length || 0}</small></div>
-                      {(ready.g.get(s._id) || []).map((d) => <Tracker key={d._id} d={d} can={can} />)}
+                      {(ready.g.get(s._id) || []).map((d) => <Tracker key={d._id} d={d} can={can} onDelete={onDelete} />)}
                     </Drop>
                   ))}
-                  {ready.none.length ? <div className="tsite"><div className="tsite-h"><b>No site set</b><small>{ready.none.length}</small></div>{ready.none.map((d) => <Tracker key={d._id} d={d} can={can} />)}</div> : null}
+                  {ready.none.length ? <div className="tsite"><div className="tsite-h"><b>No site set</b><small>{ready.none.length}</small></div>{ready.none.map((d) => <Tracker key={d._id} d={d} can={can} onDelete={onDelete} />)}</div> : null}
                 </>
-              ) : by[k].map((d) => <Tracker key={d._id} d={d} siteName={siteName.get(d.siteId)} can={can} />)}
+              ) : by[k].map((d) => <Tracker key={d._id} d={d} siteName={siteName.get(d.siteId)} can={can} onDelete={onDelete} />)}
               {k !== 'FREE' && !by[k].length ? <p className="kempty">None</p> : null}
             </div>
           </Drop>

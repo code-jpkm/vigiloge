@@ -357,12 +357,44 @@ router.get('/devices', VIEW, h(async (req, res) => {
   const items = await Device.find(req.query.all ? {} : { active: true }).sort({ code: 1 }).lean();
   const trips = await Trip.find({ _id: { $in: items.map((d) => d.currentTripId).filter(Boolean) } }).select('tripNo plate status').lean();
   const byId = new Map(trips.map((t) => [String(t._id), t]));
+  // Deleted trackers, newest first, so one can be added back with one tap.
+  const gone = await Device.find({ active: false, simulated: { $ne: true } }).select('code imei altId model simNumber statusAt').sort({ statusAt: -1 }).limit(50).lean();
+  const wasOf = (key) => gone.find((d) => d.imei === key || d.altId === key) || (key.length >= 10 && key.length < 15 ? gone.find((d) => d.imei?.endsWith(key)) : null);
   res.json({
     items: items.map((d) => ({ ...d, trip: d.currentTripId ? byId.get(String(d.currentTripId)) || null : null })),
-    unknown: unknownTrackers(),
+    removed: gone.map((d) => ({ _id: d._id, code: d.code, imei: d.imei, altId: d.altId, model: d.model, simNumber: d.simNumber, removedAt: d.statusAt })),
+    unknown: unknownTrackers().map((u) => { const w = wasOf(String(u.key || '')); return w ? { ...u, was: { _id: w._id, code: w.code } } : u; }),
     gateway: { ...gatewayStatus(), host: env('PUBLIC_HOST', req.hostname), publicPort: Number(env('PUBLIC_TRACKER_PORT', '')) || null, ingestKey: !!env('INGEST_KEY') },
   });
 }));
+
+// A deleted tracker comes back as the same code, with its SIM number, track and hand-over log.
+async function addBack(req, old, b = {}) {
+  old.active = true;
+  old.status = 'FREE';
+  old.statusAt = new Date();
+  old.currentTripId = undefined;
+  old.shadow = false;
+  if (String(b.simNumber || '').trim()) old.simNumber = str(b.simNumber, 'SIM number', { max: 20 });
+  if (String(b.model || '').trim()) old.model = str(b.model, 'Model', { max: 40 });
+  if (String(b.notes || '').trim()) old.notes = str(b.notes, 'Notes', { max: 300 });
+  await old.save();
+  await custodyAdd(Device, old._id, { action: 'ADDED_BACK', byName: req.user.name, note: '' });
+  forgetCache();
+  for (const k of [old.imei, old.altId]) if (k) forgetUnknown(k);
+  audit(req, 'UPDATE', 'Device', old._id, `Tracker added back: ${old.code} (${old.imei ? `IMEI ${old.imei}` : `ID ${old.altId}`})`);
+  return Device.findById(old._id).lean();
+}
+
+// The next free code. The counter can be behind the codes in use (after the data was cleared), so codes
+// that are taken, by a live or a deleted tracker, are skipped.
+async function nextDeviceCode() {
+  for (let i = 0; i < 10000; i++) {
+    const code = `VG-${String(await nextSeq('device')).padStart(4, '0')}`;
+    if (!(await Device.exists({ code }))) return code;
+  }
+  throw bad('No free tracker code left.');
+}
 
 router.post('/devices', ADMIN, h(async (req, res) => {
   const b = req.body || {};
@@ -376,23 +408,12 @@ router.post('/devices', ADMIN, h(async (req, res) => {
     const old = await Device.findOne(imei ? { imei } : { altId });
     if (old?.active) throw bad(`This tracker is already added, as ${old.code}.`, 409);
     if (old) {
-      old.active = true;
-      old.status = 'FREE';
-      old.statusAt = new Date();
-      old.currentTripId = undefined;
-      old.shadow = false;
-      if (String(b.simNumber || '').trim()) old.simNumber = str(b.simNumber, 'SIM number', { max: 20 });
-      if (String(b.model || '').trim()) old.model = str(b.model, 'Model', { max: 40 });
-      if (String(b.notes || '').trim()) old.notes = str(b.notes, 'Notes', { max: 300 });
-      await old.save();
-      await custodyAdd(Device, old._id, { action: 'ADDED_BACK', byName: req.user.name, note: '' });
-      forgetCache();
+      const item = await addBack(req, old, b);
       forgetUnknown(imei || altId);
-      audit(req, 'UPDATE', 'Device', old._id, `Tracker added back: ${old.code} (${imei ? `IMEI ${imei}` : `ID ${altId}`})`);
-      return res.json({ item: await Device.findById(old._id).lean(), back: true });
+      return res.json({ item, back: true });
     }
   }
-  const code = `VG-${String(await nextSeq('device')).padStart(4, '0')}`;
+  const code = await nextDeviceCode();
   const doc = await Device.create({ custody: [{ at: new Date(), action: 'REGISTERED', byName: req.user.name, note: '' }], code, imei: imei || undefined, simulated, model: str(b.model || 'A50L', 'Model', { max: 40 }), simNumber: str(b.simNumber, 'SIM number', { max: 20 }), altId, notes: str(b.notes, 'Notes', { max: 300 }) });
   forgetCache();
   if (!simulated) forgetUnknown(imei || altId);
@@ -431,20 +452,30 @@ router.put('/devices/:id', ADMIN, h(async (req, res) => {
   res.json({ item: doc });
 }));
 
-// Remove a tracker. Its trips, track and hand-over log stay; adding the same IMEI again brings it back as the same code.
+// Delete a tracker from the list. Its trips, track and hand-over log stay; "Add back", or adding the same IMEI
+// again, brings it back as the same code.
 router.delete('/devices/:id', ADMIN, h(async (req, res) => {
   if (!isId(req.params.id)) throw bad('Not found.', 404);
   const doc = await Device.findById(req.params.id);
   if (!doc || !doc.active) throw bad('Not found.', 404);
-  if (doc.currentTripId && (await Trip.exists({ _id: doc.currentTripId, status: { $in: ACTIVE_TRIP } }))) throw bad('This tracker is on a trip. End or cancel the trip first, then remove it.', 409);
+  if (doc.currentTripId && (await Trip.exists({ _id: doc.currentTripId, status: { $in: ACTIVE_TRIP } }))) throw bad('This tracker is on a trip. End or cancel the trip first, then delete it.', 409);
   doc.active = false;
   doc.statusAt = new Date();
   doc.currentTripId = undefined;
   await doc.save();
   await custodyAdd(Device, doc._id, { action: 'REMOVED', byName: req.user.name, note: str(req.body?.reason, 'Reason', { max: 200 }) });
   forgetCache();
-  audit(req, 'REMOVE', 'Device', doc._id, `Tracker removed: ${doc.code} (${doc.imei ? `IMEI ${doc.imei}` : `ID ${doc.altId}`})`);
+  audit(req, 'REMOVE', 'Device', doc._id, `Tracker deleted: ${doc.code} (${doc.imei ? `IMEI ${doc.imei}` : `ID ${doc.altId}`})`);
   res.json({ ok: true });
+}));
+
+// Add a deleted tracker back with one tap.
+router.post('/devices/:id/back', ADMIN, h(async (req, res) => {
+  if (!isId(req.params.id)) throw bad('Not found.', 404);
+  const old = await Device.findById(req.params.id);
+  if (!old) throw bad('Not found.', 404);
+  if (old.active) throw bad(`${old.code} is already on the list.`, 409);
+  res.json({ item: await addBack(req, old, req.body || {}), back: true });
 }));
 
 // One tracker's page: where it is, where it went in the chosen hours, the trips it rode on, and its hand-overs.
@@ -582,7 +613,7 @@ router.post('/sim/demo', ADMIN, h(async (req, res) => {
   const material = await Material.findOne({ active: true });
   if (!from || !to || !material) throw bad('Add one loading site, one unloading site and one material first (or run the sample data).');
   let dev = await Device.findOne({ simulated: true, active: true, status: { $in: ['FREE', 'RETURNING'] } });
-  if (!dev) dev = await Device.create({ code: `VG-${String(await nextSeq('device')).padStart(4, '0')}`, imei: `99${String(Date.now()).slice(-9)}${crypto.randomInt(1000, 9999)}`, simulated: true, model: 'Simulator' });
+  if (!dev) dev = await Device.create({ code: await nextDeviceCode(), imei: `99${String(Date.now()).slice(-9)}${crypto.randomInt(1000, 9999)}`, simulated: true, model: 'Simulator' });
   const n = await nextSeq('practice');
   const plate = `WB11ZZ${String(1000 + (n % 9000))}`;
   const route = await Route.findOne({ active: true, fromSiteId: from._id, toSiteId: to._id });

@@ -1,11 +1,18 @@
 # Vigilode: what is built, and what is not
 
-Version 5.9.1 (21 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
+Version 5.9.2 (21 Dec 2026). The feature blueprint lists 180 software items and 18 hardware add-ons.
 The item-by-item table is in **docs/BLUEPRINT-STATUS.md**: 174 built, 17 ready (the software is built and
 tested with made-up data, and works once your account or device for that service is connected), 0 part-built,
 0 not built, and 7 that need hardware the software cannot replace (Bluetooth tether, unmanned weighbridge,
 3D scanner or LiDAR, material taggant, drones). No software can make theft impossible; this one makes it hard
 to hide.
+
+## Added in version 5.9.2: delete a tracker and add it back
+- Delete was only on the tracker's own page (named "Remove"). It is now also a bin button on every board card and a **Delete** button in the List view. It is for owners and admins, and not for a tracker on a trip (the server answers 409). Deleting still only takes the tracker off the list (`active: false`, custody `REMOVED`, audit `REMOVE`), so trips, track and hand-overs stay.
+- `GET /api/admin/devices` now returns `removed` (deleted trackers, newest first: code, IMEI, model, SIM, `removedAt`). A heard tracker that matches a deleted one carries `was: { _id, code }`. `POST /api/admin/devices/:id/back` (owner or admin) adds it back: same code, FREE, custody `ADDED_BACK`, off the heard list. Adding the IMEI under "+ Add tracker" does the same, as before.
+- Screens: a **Deleted trackers** card with **Add back** and **History**; "deleted VG-…" with **Add back as VG-…** on the heard list; **Add back** on a deleted tracker's page.
+- Tracker codes skip codes already in use, live or deleted (`nextDeviceCode`). The 21 Dec clean-out emptied the counters, so the next new tracker would have reached VG-0003 and failed on the unique code. Practice trackers use the same rule.
+- One new end-to-end check (73 in all).
 
 ## Added in version 5.9.1: the Google look, with names, on every signed-in map
 - `lib/googleTiles.js` holds the Map Tiles helpers shared by both maps: one session per style (kept per browser tab in sessionStorage, language en-US, region IN), the tile address, and the copyright line from the viewport call. Styles: roadmap; satellite + `layerRoadmap` (photo with names); satellite alone (3D "Satellite" only); terrain + `layerRoadmap`.

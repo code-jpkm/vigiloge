@@ -1474,3 +1474,9 @@ html.glass .pp-item:hover { background: rgba(255, 255, 255, 0.05); }
 @media (max-width: 640px) { .pp-map { height: 250px; } }
 .pp-search input::-webkit-search-cancel-button, .pp-search input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
 .map3d .g3d-attr { clear: both; font: 500 0.68rem var(--font, sans-serif); color: rgba(255, 255, 255, 0.88); background: rgba(20, 22, 26, 0.6); padding: 2px 7px; border-radius: 6px; pointer-events: none; }
+/* 5.9.2: delete a tracker from its card or row */
+.tcard .tfoot { display: flex; align-items: flex-end; gap: 6px; margin-top: 4px; }
+.tcard .tfoot small { flex: 1; min-width: 0; }
+.tcard .tdel { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; margin: 0 -5px -4px 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted, #8a8f98); cursor: pointer; }
+.tcard .tdel:hover, .tcard .tdel:focus-visible { background: rgba(220, 47, 69, 0.12); color: var(--red, #dc2f45); outline: none; }
+.btn.tdel-btn:hover:not(:disabled) { color: var(--red, #dc2f45); border-color: rgba(220, 47, 69, 0.45); }

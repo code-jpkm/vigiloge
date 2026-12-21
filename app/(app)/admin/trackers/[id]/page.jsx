@@ -4,7 +4,7 @@
 import { use, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Battery, BatteryLow, Clock3, Copy, MessageSquare, Navigation, Pencil, Route as RouteIcon, Satellite, Trash2 } from 'lucide-react';
+import { ArrowLeft, Battery, BatteryLow, Clock3, Copy, MessageSquare, Navigation, Pencil, Route as RouteIcon, RotateCcw, Satellite, Trash2 } from 'lucide-react';
 import MapView from '@/components/MapView';
 import { api, useMe } from '@/components/api';
 import { Plate, Chip, StatusChip, Modal, Field, ErrorText, Seg, PageHead, Stat, useAction, useTicker } from '@/components/ui';
@@ -156,10 +156,15 @@ export default function TrackerPage({ params }) {
     await load();
   });
   const remove = () => run(async () => {
-    if (!(await confirmAsk(`Remove ${d.code}? Its trips, track and hand-over log are kept. If it reports again it shows under "New trackers heard", and "Add it" brings it back as ${d.code}.`, 'Remove tracker', true))) return;
+    if (!(await confirmAsk(`Delete ${d.code}? It goes off the trackers list and is no longer followed. Its old trips and history are kept. To add it again, tap "Add back" under Deleted trackers, or add its IMEI again: it comes back as ${d.code}.`, 'Delete tracker', true))) return;
     await api(`/api/admin/devices/${id}`, { method: 'DELETE', body: {} });
-    toast(`${d.code} removed`);
+    toast(`${d.code} deleted`);
     router.push('/admin/trackers');
+  });
+  const addBack = () => run(async () => {
+    await api(`/api/admin/devices/${id}/back`, { method: 'POST', body: {} });
+    toast(`${d.code} is back on the list`);
+    await load();
   });
 
   if (!data) return <main className="page"><ErrorText>{error}</ErrorText>{!error ? <p className="empty">Loading…</p> : null}</main>;
@@ -172,12 +177,13 @@ export default function TrackerPage({ params }) {
   return (
     <main className="page">
       <p className="no-print" style={{ marginBottom: 6 }}><Link href="/admin/trackers" className="small muted"><ArrowLeft size={13} style={{ verticalAlign: -2 }} /> All trackers</Link></p>
-      <PageHead title={d.code} accent={d.model || 'tracker'} tag={d.active ? label : 'Removed'} tagKind={d.active ? color : 'red'} note={d.connected ? 'connected now' : d.lastSeenAt ? `heard ${ago(d.lastSeenAt)}` : 'never heard'}>
+      <PageHead title={d.code} accent={d.model || 'tracker'} tag={d.active ? label : 'Deleted'} tagKind={d.active ? color : 'red'} note={d.connected ? 'connected now' : d.lastSeenAt ? `heard ${ago(d.lastSeenAt)}` : 'never heard'}>
         {canEdit && d.active ? <button className="btn ghost" onClick={() => setEdit({ simNumber: d.simNumber || '', model: d.model || '', notes: d.notes || '', altId: d.altId || '' })}><Pencil size={15} /> Edit</button> : null}
-        {canEdit && d.active ? <button className="btn ghost" disabled={busy || !!trip} title={trip ? 'It is on a trip' : ''} onClick={remove}><Trash2 size={15} /> Remove</button> : null}
+        {canEdit && d.active ? <button className="btn ghost" disabled={busy || !!trip} title={trip ? 'It is on a trip' : ''} onClick={remove}><Trash2 size={15} /> Delete</button> : null}
+        {canEdit && !d.active ? <button className="btn" disabled={busy} onClick={addBack}><RotateCcw size={15} /> Add back</button> : null}
       </PageHead>
       <ErrorText>{error || actError}</ErrorText>
-      {!d.active ? <div className="banner red" style={{ marginBottom: 12 }}>This tracker was removed. Its history is kept below. To bring it back, add its IMEI again on the Trackers page (or tap “Add it” when it reports).</div> : null}
+      {!d.active ? <div className="banner red" style={{ marginBottom: 12 }}>This tracker was deleted. Its history is kept below. Tap <b>Add back</b> to put it on the list again as {d.code}.</div> : null}
 
       {trip ? (
         <div className="card tight row" style={{ marginBottom: 12 }}>

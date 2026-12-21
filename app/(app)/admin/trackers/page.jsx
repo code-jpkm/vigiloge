@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api, useMe } from '@/components/api';
 import TrackerBoard from '@/components/TrackerBoard';
-import { Kanban, List } from 'lucide-react';
+import { Kanban, List, RotateCcw, Trash2 } from 'lucide-react';
 import { Chip, Field, Modal, ErrorText, useAction, useTicker } from '@/components/ui';
 import { ago, dayTime, CUSTODY } from '@/lib/format';
 import { confirmAsk, toast } from '@/components/Toaster';
@@ -178,6 +178,18 @@ export default function Trackers() {
     await api(`/api/admin/devices/${d._id}`, { method: 'PUT', body: { relay: !d.relay } });
     await load();
   });
+  // Delete a tracker from the list, and add it back with one tap (same code, history kept).
+  const remove = (d) => run(async () => {
+    if (!(await confirmAsk(`Delete ${d.code}? It goes off the trackers list and is no longer followed. Its old trips and history are kept. To add it again, tap "Add back" under Deleted trackers, or add its IMEI again: it comes back as ${d.code}.`, 'Delete tracker', true))) return;
+    await api(`/api/admin/devices/${d._id}`, { method: 'DELETE', body: {} });
+    toast(`${d.code} deleted`);
+    await load();
+  });
+  const addBack = (r) => run(async () => {
+    const x = await api(`/api/admin/devices/${r._id}/back`, { method: 'POST', body: {} });
+    toast(`${x.item.code} is back on the list`);
+    await load();
+  });
   const print = async (ids) => {
     const r = await api(`/api/admin/devices/labels${ids ? `?ids=${ids.join(',')}` : ''}`);
     setLabels(r.items);
@@ -231,10 +243,12 @@ export default function Trackers() {
           {data.unknown.map((u) => (
             <div key={u.key} className="row" style={{ marginTop: 8 }}>
               <b className="num">{u.key}</b>
+              {u.was ? <Chip kind="amber">deleted {u.was.code}</Chip> : null}
               <span className="small muted">{u.protocol} · {u.count} messages · last {ago(u.lastAt)}{u.lastPos ? ' · has GPS position' : ' · no GPS position yet'}</span>
               <span className="grow" />
               <button className="btn ghost sm" onClick={() => setPackets({ unknownKey: u.key })}>See packets</button>
-              {canEdit ? <button className="btn sm" onClick={() => setForm({ imei: u.key.length === 15 ? u.key : '', altId: u.key.length === 15 ? '' : u.key, simNumber: '', model: u.protocol === 'topin' ? 'G50M-L' : 'A50L', notes: '', simulated: false })}>Add it</button> : null}
+              {canEdit && u.was ? <button className="btn sm" disabled={busy} onClick={() => addBack(u.was)}><RotateCcw size={13} /> Add back as {u.was.code}</button> : null}
+              {canEdit && !u.was ? <button className="btn sm" onClick={() => setForm({ imei: u.key.length === 15 ? u.key : '', altId: u.key.length === 15 ? '' : u.key, simNumber: '', model: u.protocol === 'topin' ? 'G50M-L' : 'A50L', notes: '', simulated: false })}>Add it</button> : null}
             </div>
           ))}
         </div>
@@ -244,7 +258,7 @@ export default function Trackers() {
         <div className="seg">{[['board', 'Board', Kanban], ['list', 'List', List]].map(([k, l, I]) => <button key={k} type="button" className={view === k ? 'on' : ''} onClick={() => pick(k)} data-testid={`trk-${k}`}><I size={15} />{l}</button>)}</div>
         <span className="small muted">{(data?.items || []).length} trackers</span>
       </div>
-      {view === 'board' ? <TrackerBoard items={data?.items || []} sites={sites} can={['OWNER', 'ADMIN', 'MANAGER'].includes(me.user.role)} onChanged={load} /> : (
+      {view === 'board' ? <TrackerBoard items={data?.items || []} sites={sites} can={['OWNER', 'ADMIN', 'MANAGER'].includes(me.user.role)} onChanged={load} onDelete={canEdit ? remove : null} /> : (
       <div className="card scroll-x" style={{ padding: 0 }}>
         <table className="t">
           <thead><tr><th>Code</th><th>IMEI</th><th>Status</th><th>Battery</th><th>Last signal</th><th>Protocol</th><th>On truck</th><th>Held at</th><th /></tr></thead>
@@ -271,7 +285,8 @@ export default function Trackers() {
                     {canEdit && d.status === 'FREE' ? <button className="btn ghost sm" disabled={busy} onClick={() => setStatus(d, 'FAULTY')}>Mark faulty</button> : null}
                     {canEdit && ['FAULTY', 'LOST', 'CHARGING'].includes(d.status) ? <button className="btn ghost sm" disabled={busy} onClick={() => setStatus(d, 'FREE')}>Mark ready</button> : null}{' '}
                     {canEdit ? <button className="btn ghost sm" disabled={busy} onClick={() => toggleCapture(d)} title="Keep every raw packet from this tracker for diagnosis">{d.capture ? 'Stop recording' : 'Record packets'}</button> : null}{' '}
-                    {canEdit ? <button className="btn ghost sm" disabled={busy} onClick={() => toggleRelay(d)} title="Wired to the engine relay, so the control room can cut the engine (two people must agree)">{d.relay ? 'Engine relay: wired' : 'Wired to engine?'}</button> : null}
+                    {canEdit ? <button className="btn ghost sm" disabled={busy} onClick={() => toggleRelay(d)} title="Wired to the engine relay, so the control room can cut the engine (two people must agree)">{d.relay ? 'Engine relay: wired' : 'Wired to engine?'}</button> : null}{' '}
+                    {canEdit && d.status !== 'ON_TRIP' ? <button className="btn ghost sm tdel-btn" disabled={busy} onClick={() => remove(d)} data-testid={`ldel-${d.code}`}><Trash2 size={13} /> Delete</button> : null}
                   </td>
                 </tr>
               );
@@ -281,6 +296,21 @@ export default function Trackers() {
         {data && !data.items.length ? <p className="empty">No trackers yet. Add the first one with its 15-digit IMEI.</p> : null}
       </div>
       )}
+      {data?.removed?.length ? (
+        <div className="card" style={{ marginTop: 12 }} data-testid="deleted-trackers">
+          <h3>Deleted trackers</h3>
+          <p className="small muted">Add one back with one tap. It keeps its code, SIM number and history.</p>
+          {data.removed.map((r) => (
+            <div key={r._id} className="row" style={{ marginTop: 8 }}>
+              <b className="num">{r.code}</b>
+              <span className="small muted"><span className="num">{r.imei || `ID ${r.altId}`}</span>{r.model ? ` · ${r.model}` : ''}{r.simNumber ? <> · SIM <span className="num">{r.simNumber}</span></> : null}{r.removedAt ? ` · deleted ${ago(r.removedAt)}` : ''}</span>
+              <span className="grow" />
+              <Link className="btn ghost sm" href={`/admin/trackers/${r._id}`}>History</Link>
+              {canEdit ? <button className="btn sm" disabled={busy} onClick={() => addBack(r)} data-testid={`back-${r.code}`}><RotateCcw size={13} /> Add back</button> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
       <p className="row" style={{ marginTop: 10 }}><button className="btn ghost sm" onClick={() => setPackets({})}>See unreadable data received on the tracker port</button></p>
 
       {form ? (
@@ -294,7 +324,7 @@ export default function Trackers() {
             <label className="check"><input type="checkbox" checked={form.simulated} onChange={(e) => setForm({ ...form, simulated: e.target.checked })} /> Practice tracker (no hardware; used by Practice mode)</label>
             <ErrorText>{error}</ErrorText>
             <button className="btn big" disabled={busy || (!form.simulated && form.imei.length !== 15 && !((form.altId || '').length >= 4 && !form.imei))} onClick={save}>Add tracker</button>
-            <p className="small muted">The tracker gets the next code (VG-0001, VG-0002 …) and its own QR label.</p>
+            <p className="small muted">The tracker gets the next free code (VG-0001, VG-0002 …) and its own QR label. A deleted tracker comes back with its old code.</p>
           </div>
         </Modal>
       ) : null}
